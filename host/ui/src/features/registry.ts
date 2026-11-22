@@ -6,6 +6,7 @@ import { DumpPage } from "./dump/DumpPage";
 import { NetcheckPage } from "./netcheck/NetcheckPage";
 import { SwdPage } from "./swd/SwdPage";
 import { SerialPage } from "./serial/SerialPage";
+import { ExportRtEnginePage } from "./export_rt_engine/ExportRtEnginePage";
 
 /** Frontend feature registry — add a module here to show on the home page. */
 export const FEATURE_MODULES: FeatureModule[] = [
@@ -57,5 +58,12 @@ export const FEATURE_MODULES: FeatureModule[] = [
     description: "独立串口调试助手：端口侦测、波特率配置、文本/HEX 高速收发",
     route: "/serial",
     Component: SerialPage,
+  },
+  {
+    id: "export_rt_engine",
+    title: "Export RT Engine",
+    description: "ONNX 转 TensorRT engine（FP16）",
+    route: "/export-rt-engine",
+    Component: ExportRtEnginePage,
   },
 ];

@@ -88,3 +88,19 @@ install(DIRECTORY include/ DESTINATION ${CMAKE_INSTALL_INCLUDEDIR})
 if(TARGET omniscope_calibrate)
     install(TARGETS omniscope_calibrate RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
 endif()
+
+# ONNX -> TensorRT engine。仅在本机有 TensorRT 时编入（Jetson 上使用）。
+find_path(OMNI_NVINFER_INCLUDE NvInfer.h
+    HINTS /usr/include/aarch64-linux-gnu /usr/include/x86_64-linux-gnu /usr/include)
+find_library(OMNI_NVINFER_LIB nvinfer
+    HINTS /usr/lib/aarch64-linux-gnu /usr/lib/x86_64-linux-gnu /usr/lib)
+find_library(OMNI_NVONNX_LIB nvonnxparser
+    HINTS /usr/lib/aarch64-linux-gnu /usr/lib/x86_64-linux-gnu /usr/lib)
+if(OMNI_NVINFER_INCLUDE AND OMNI_NVINFER_LIB AND OMNI_NVONNX_LIB)
+    add_executable(omniscope_engine src/tools/onnx_to_engine.cpp)
+    target_include_directories(omniscope_engine PRIVATE ${OMNI_NVINFER_INCLUDE})
+    target_link_libraries(omniscope_engine PRIVATE ${OMNI_NVINFER_LIB} ${OMNI_NVONNX_LIB})
+    message(STATUS "[OmniScope] Export RT Engine tool enabled")
+else()
+    message(STATUS "[OmniScope] Export RT Engine tool skipped (TensorRT not found)")
+endif()
