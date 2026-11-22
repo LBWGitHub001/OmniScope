@@ -1,4 +1,4 @@
 # Optional host deps (dump → video). watch/replay stay stdlib-only.
 opencv-python-headless>=4.5
-# XML → ONNX，供 Export 再交给 TensorRT
+# XML → ONNX 只靠本仓库解析器，再交给 TensorRT。不需要 OpenVINO。
 onnx>=1.14
