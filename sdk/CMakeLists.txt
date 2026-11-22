@@ -8,7 +8,13 @@ include(CMakePackageConfigHelpers)
 #   target_link_libraries(robot_node PRIVATE OmniScope::Cpp)       # 主机端 C++17 遥测/标记/录放
 #   target_link_libraries(mcu_fw     PRIVATE OmniScope::Embedded)  # 单片机纯 C99 SWD 邮箱
 add_subdirectory(cpp)
-add_subdirectory(embedded)
+# Watch 表把变量地址写成 4 字节。64 位主机（x86_64 / Jetson NX）上 void* 是 8 字节，
+# 布局断言会失败。这些目标只链接 OmniScope::Cpp，不编 Embedded。
+if(CMAKE_SIZEOF_VOID_P EQUAL 4)
+  add_subdirectory(embedded)
+else()
+  message(STATUS "[OmniScope] Embedded SDK skipped (pointer is ${CMAKE_SIZEOF_VOID_P} bytes, need 4)")
+endif()
 
 # -----------------------------------------------------------------------------
 # 安装与导出配置
