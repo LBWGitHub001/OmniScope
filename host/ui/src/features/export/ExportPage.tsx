@@ -12,7 +12,7 @@ type Job = {
   path?: string;
 };
 
-export function ExportRtEnginePage() {
+export function ExportPage() {
   const { base } = useInstance();
   const [path, setPath] = useState("");
   const [output, setOutput] = useState("");
@@ -55,17 +55,17 @@ export function ExportRtEnginePage() {
   return (
     <div className="feature-page">
       <div className="feature-toolbar">
-        <strong>Export RT Engine</strong>
+        <strong>Export</strong>
       </div>
       <div className="feature-body">
         <div className="sheet">
-          <h3>ONNX → TensorRT</h3>
+          <h3>ONNX / XML → TensorRT</h3>
           <div className="form-row">
-            <label>ONNX</label>
+            <label>模型</label>
             <input
               value={path}
               onChange={(e) => setPath(e.target.value)}
-              placeholder="assets/yolo11.onnx"
+              placeholder="assets/yolo11.onnx 或 assets/yolo11.xml"
             />
           </div>
           <div className="form-row">
@@ -99,7 +99,7 @@ export function ExportRtEnginePage() {
               </pre>
             </div>
           )}
-          <p className="hint">必须在 NX 本机转换。engine 绑定这块 GPU，不要拷到别的机器上用。</p>
+          <p className="hint">支持 .onnx，以及带同名 .bin 的 OpenVINO .xml。必须在 NX 本机转换。</p>
         </div>
       </div>
     </div>

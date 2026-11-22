@@ -7,7 +7,7 @@ import uuid
 from .base import Feature, json_body, send_json
 from .calibrate import CalibrateFeature
 from .dump import DumpFeature
-from .export_rt_engine import ExportRtEngineFeature
+from .export_rt_engine import ExportFeature
 from .netcheck import NetcheckFeature
 from .replay import ReplayFeature
 from .serial import SerialFeature
@@ -22,7 +22,7 @@ KINDS = {
     "netcheck": NetcheckFeature,
     "swd": SwdFeature,
     "serial": SerialFeature,
-    "export_rt_engine": ExportRtEngineFeature,
+    "export": ExportFeature,
 }
 
 

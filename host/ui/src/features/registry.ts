@@ -6,7 +6,7 @@ import { DumpPage } from "./dump/DumpPage";
 import { NetcheckPage } from "./netcheck/NetcheckPage";
 import { SwdPage } from "./swd/SwdPage";
 import { SerialPage } from "./serial/SerialPage";
-import { ExportRtEnginePage } from "./export_rt_engine/ExportRtEnginePage";
+import { ExportPage } from "./export/ExportPage";
 
 /** Frontend feature registry — add a module here to show on the home page. */
 export const FEATURE_MODULES: FeatureModule[] = [
@@ -60,10 +60,10 @@ export const FEATURE_MODULES: FeatureModule[] = [
     Component: SerialPage,
   },
   {
-    id: "export_rt_engine",
-    title: "Export RT Engine",
-    description: "ONNX 转 TensorRT engine（FP16）",
-    route: "/export-rt-engine",
-    Component: ExportRtEnginePage,
+    id: "export",
+    title: "Export",
+    description: "把 ONNX 或 OpenVINO XML 导出成 TensorRT engine",
+    route: "/export",
+    Component: ExportPage,
   },
 ];

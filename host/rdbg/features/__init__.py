@@ -2,7 +2,7 @@
 
 from .calibrate import CalibrateFeature
 from .dump import DumpFeature
-from .export_rt_engine import ExportRtEngineFeature
+from .export_rt_engine import ExportFeature
 from .fleet_bound import FleetBoundFeature
 from .netcheck import NetcheckFeature
 from .replay import ReplayFeature
@@ -16,7 +16,7 @@ def builtin_features():
         CalibrateFeature(),
         ReplayFeature(),
         DumpFeature(),
-        ExportRtEngineFeature(),
+        ExportFeature(),
         NetcheckFeature(),
         SwdFeature(),
     ]

@@ -1,16 +1,18 @@
-"""Export RT Engine — ONNX to a local TensorRT engine."""
+"""Export — ONNX 或 OpenVINO XML 转 TensorRT engine。"""
 
 from __future__ import annotations
 
 import os
 import shutil
 import subprocess
+import tempfile
 import threading
 import time
 import uuid
 from pathlib import Path
 
 from .base import Feature, json_body, send_json
+from .ir_to_onnx import ir_to_onnx
 
 
 def _converter():
@@ -30,10 +32,10 @@ def _converter():
     return "", ""
 
 
-class ExportRtEngineFeature(Feature):
-    id = "export_rt_engine"
-    title = "Export RT Engine"
-    description = "ONNX 转 TensorRT engine（FP16）"
+class ExportFeature(Feature):
+    id = "export"
+    title = "Export"
+    description = "把 ONNX 或 OpenVINO XML 导出成 TensorRT engine"
 
     def __init__(self):
         super().__init__()
@@ -41,7 +43,7 @@ class ExportRtEngineFeature(Feature):
         self._jobs_lock = threading.Lock()
 
     def attach(self, shell):
-        p = getattr(self, "api_prefix", "/api/export_rt_engine")
+        p = getattr(self, "api_prefix", "/api/export")
         shell.route(p + "/run", self._handle_run, methods=("POST",))
         shell.route(p + "/jobs/", self._handle_job, prefix=True)
 
@@ -54,7 +56,7 @@ class ExportRtEngineFeature(Feature):
 
     def _handle_run(self, handler):
         body = json_body(handler)
-        src = body.get("path") or body.get("onnx") or ""
+        src = body.get("path") or body.get("onnx") or body.get("xml") or ""
         out = body.get("output") or body.get("engine") or ""
         fp16 = body.get("fp16", True)
         if isinstance(fp16, str):
@@ -63,6 +65,9 @@ class ExportRtEngineFeature(Feature):
             send_json(handler, {"ok": False, "error": "path required"}, code=400)
             return
         src_path = Path(src).expanduser()
+        if src_path.suffix.lower() not in (".onnx", ".xml"):
+            send_json(handler, {"ok": False, "error": "只支持 .onnx 和 .xml"}, code=400)
+            return
         if not out:
             out = str(src_path.with_suffix(".engine"))
         out_path = Path(out).expanduser()
@@ -88,12 +93,27 @@ class ExportRtEngineFeature(Feature):
             }
 
         def _work():
+            onnx_path = src_path
+            tmp = None
+            try:
+                if src_path.suffix.lower() == ".xml":
+                    tmp = Path(tempfile.mkdtemp(prefix="export-"))
+                    onnx_path = tmp / f"{src_path.stem}.onnx"
+                    with self._jobs_lock:
+                        self._jobs[job_id]["log"] = f"正在把 {src_path.name} 转成 ONNX"
+                    ir_to_onnx(src_path, onnx_path)
+            except Exception as exc:
+                with self._jobs_lock:
+                    self._jobs[job_id]["state"] = "error"
+                    self._jobs[job_id]["error"] = str(exc)
+                    self._jobs[job_id]["elapsed_s"] = round(time.time() - started, 1)
+                return
             if kind == "trtexec":
-                cmd = [exe, f"--onnx={src_path}", f"--saveEngine={out_path}"]
+                cmd = [exe, f"--onnx={onnx_path}", f"--saveEngine={out_path}"]
                 if fp16:
                     cmd.append("--fp16")
             else:
-                cmd = [exe, str(src_path), "-o", str(out_path)]
+                cmd = [exe, str(onnx_path), "-o", str(out_path)]
                 cmd.append("--fp16" if fp16 else "--fp32")
             try:
                 proc = subprocess.Popen(
