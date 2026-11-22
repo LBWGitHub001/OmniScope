@@ -24,9 +24,29 @@ import {
   type LogLevels,
   type LogLine,
   type PanelState,
+  type PlotAxis,
+  type PlotSample,
   type ViewMode,
   type WorkbenchFormula,
 } from "./types";
+
+function sampleX(
+  sample: PlotSample,
+  axis: PlotAxis,
+  t0Pub: number | null,
+  t0Mark: number | null,
+): number {
+  if (axis === "mark") return (sample.mark_ns - (t0Mark ?? 0)) / 1e9;
+  return (sample.pub_ns - (t0Pub ?? 0)) / 1e9;
+}
+
+function parseReplayRow(row: number[]): PlotSample {
+  if (row.length >= 3) {
+    return { pub_ns: row[0] * 1e9, mark_ns: row[1] * 1e9, y: row[2] };
+  }
+  const ns = (row[0] || 0) * 1e9;
+  return { pub_ns: ns, mark_ns: ns, y: row[1] };
+}
 
 Chart.register(LineController, LineElement, PointElement, LinearScale, Legend, zoomPlugin);
 (window as unknown as { Hammer: typeof Hammer }).Hammer = Hammer;
@@ -54,6 +74,7 @@ export function useWorkbenchData({
   const [win, setWin] = useState(10);
   const [history, setHistory] = useState(60);
   const [manual, setManual] = useState(false);
+  const [axisMode, setAxisModeState] = useState<PlotAxis>("mark");
   const [fields, setFields] = useState<Record<string, FieldMeta>>({});
   const [formulas, setFormulas] = useState<WorkbenchFormula[]>([]);
   const [formulaDraft, setFormulaDraft] = useState("");
@@ -86,11 +107,13 @@ export function useWorkbenchData({
   const [showTfAxes, setShowTfAxes] = useState(true);
 
   const plotChartsRef = useRef(new Map<string, Chart>());
-  const seriesRef = useRef<Record<string, { x: number; y: number }[]>>({});
+  const seriesRef = useRef<Record<string, PlotSample[]>>({});
   const fieldsRef = useRef(fields);
   const formulasRef = useRef(formulas);
-  const viewRef = useRef({ mode, win, history, manual });
+  const viewRef = useRef({ mode, win, history, manual, axis: axisMode });
   const lastX = useRef(0);
+  const t0PubRef = useRef<number | null>(null);
+  const t0MarkRef = useRef<number | null>(null);
   const colorN = useRef(0);
   const logBuf = useRef<LogLine[]>([]);
   const imgBuf = useRef<Record<string, string>>({});
@@ -115,7 +138,7 @@ export function useWorkbenchData({
   formulasRef.current = formulas;
   maxLogBufferRef.current = maxLogBuffer;
   imagesRef.current = images;
-  viewRef.current = { ...viewRef.current, mode, win, history };
+  viewRef.current = { ...viewRef.current, mode, win, history, axis: axisMode };
 
   const plotOnById = useRef<Record<string, Record<string, boolean> | undefined>>({});
   plotOnById.current = {};
@@ -134,11 +157,16 @@ export function useWorkbenchData({
     const view = viewRef.current;
     const follow = replayRef.current && cursorRef.current != null ? cursorRef.current : lastX.current;
     const windowSeconds = view.win || 10;
+    const t0Pub = t0PubRef.current;
+    const t0Mark = t0MarkRef.current;
     for (const [paneId, chart] of plotChartsRef.current) {
       const labels = Object.keys(seriesRef.current).filter((key) => fieldVisible(paneId, key));
       const normalDatasets = labels.map((label) => ({
         label,
-        data: seriesRef.current[label],
+        data: (seriesRef.current[label] || []).map((point) => ({
+          x: sampleX(point, view.axis, t0Pub, t0Mark),
+          y: point.y,
+        })),
         borderColor: meta[label]?.color || COLORS[0],
         backgroundColor: meta[label]?.color || COLORS[0],
         pointRadius: 0,
@@ -153,7 +181,9 @@ export function useWorkbenchData({
           const data = rawPoints
             .map((point) => {
               const y = formula.fn!(point.y);
-              return Number.isFinite(y) ? { x: point.x, y } : null;
+              return Number.isFinite(y)
+                ? { x: sampleX(point, view.axis, t0Pub, t0Mark), y }
+                : null;
             })
             .filter(Boolean);
           return {
@@ -331,7 +361,7 @@ export function useWorkbenchData({
 
   useEffect(() => {
     invalidateChart();
-  }, [mode, win, history, manual, fields, cursorT, panels, invalidateChart]);
+  }, [mode, win, history, manual, fields, cursorT, panels, axisMode, invalidateChart]);
 
   const names = [...new Set([...streams, ...Object.keys(images)])].sort();
   const wantedImages = [
@@ -344,21 +374,41 @@ export function useWorkbenchData({
   ].sort();
   const wantedKey = wantedImages.join("\0");
 
+  const setAxisMode = useCallback((next: PlotAxis) => {
+    viewRef.current = { ...viewRef.current, axis: next };
+    setAxisModeState(next);
+    let maxX = 0;
+    for (const pts of Object.values(seriesRef.current)) {
+      if (!pts.length) continue;
+      const x = sampleX(pts[pts.length - 1], next, t0PubRef.current, t0MarkRef.current);
+      if (x > maxX) maxX = x;
+    }
+    lastX.current = maxX;
+    invalidateChart();
+  }, [invalidateChart]);
+
   useEffect(() => {
     if (!imageSubscribe) return;
     imageSubscribe(wantedKey ? wantedKey.split("\0") : []);
   }, [wantedKey, imageSubscribe]);
 
   const bus = useMemo<DataBus>(() => ({
-    addPoint(field, time, value) {
+    addPoint(field, pubNs, markNs, value) {
       if (!seriesRef.current[field]) seriesRef.current[field] = [];
       const points = seriesRef.current[field];
-      points.push({ x: time, y: value });
-      lastX.current = time;
+      if (t0PubRef.current == null && pubNs) t0PubRef.current = pubNs;
+      if (t0MarkRef.current == null && markNs) t0MarkRef.current = markNs;
+      points.push({ pub_ns: pubNs, mark_ns: markNs, y: value });
+      lastX.current = sampleX(
+        points[points.length - 1],
+        viewRef.current.axis,
+        t0PubRef.current,
+        t0MarkRef.current,
+      );
       if (!replayRef.current) {
         const historySeconds = viewRef.current.history || 60;
-        const cutoff = time - historySeconds;
-        while (points.length > 1 && points[0].x < cutoff) points.shift();
+        const cutoffPub = pubNs - historySeconds * 1e9;
+        while (points.length > 1 && points[0].pub_ns < cutoffPub) points.shift();
         if (points.length > 8000) points.splice(0, points.length - 6000);
       }
       if (!fieldsRef.current[field]) {
@@ -409,10 +459,12 @@ export function useWorkbenchData({
       schedule();
     },
     loadReplay(series, replayLogs, duration, replayMarkers) {
-      const nextSeries: Record<string, { x: number; y: number }[]> = {};
+      const nextSeries: Record<string, PlotSample[]> = {};
       const nextFields = { ...fieldsRef.current };
+      t0PubRef.current = 0;
+      t0MarkRef.current = 0;
       for (const [field, points] of Object.entries(series || {})) {
-        nextSeries[field] = points.map(([x, y]) => ({ x, y }));
+        nextSeries[field] = points.map(parseReplayRow);
         if (!nextFields[field]) {
           nextFields[field] = {
             color: COLORS[colorN.current % COLORS.length],
@@ -439,6 +491,8 @@ export function useWorkbenchData({
     clear() {
       seriesRef.current = {};
       lastX.current = 0;
+      t0PubRef.current = null;
+      t0MarkRef.current = null;
       logBuf.current = [];
       setMarkers([]);
       xyRef.current = {};
@@ -493,6 +547,7 @@ export function useWorkbenchData({
     win, setWin,
     history, setHistory,
     manual,
+    axisMode, setAxisMode,
     fields, setFields,
     formulas, setFormulas,
     formulaDraft, setFormulaDraft,

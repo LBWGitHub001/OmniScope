@@ -409,7 +409,7 @@ class UdpBackend:
                 if frm:
                     out["_from"] = frm
                 self._emit(out)
-            skip_plot = ("marker", "markers", "tf", "tfs", "ts", "_from", "hb")
+            skip_plot = ("marker", "markers", "tf", "tfs", "ts", "t_mark", "_from", "hb")
             has_plot = any(k not in skip_plot for k in j.keys())
             if has_plot or not (has_marker or has_tf):
                 self._emit({"type": "plot", "ts": ts, "data": j})

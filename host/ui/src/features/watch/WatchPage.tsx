@@ -21,7 +21,7 @@ function isXyCurve(v: unknown): v is { x: number[]; y: number[]; meta?: Record<s
   );
 }
 
-function handleEvent(bus: DataBus | null, msg: Record<string, unknown>, t0Ref: { current: number | null }) {
+function handleEvent(bus: DataBus | null, msg: Record<string, unknown>) {
   if (!bus) return;
   const type = msg.type as string | undefined;
   if (type === "marker" && msg.marker && typeof msg.marker === "object") {
@@ -54,13 +54,13 @@ function handleEvent(bus: DataBus | null, msg: Record<string, unknown>, t0Ref: {
     if (data.tfs && Array.isArray(data.tfs)) {
       bus.addTfs?.(data.tfs as any[]);
     }
-    const ts = Number(msg.ts || data.ts || 0);
-    if (!t0Ref.current && ts) t0Ref.current = ts;
-    const t = t0Ref.current ? (ts - t0Ref.current) / 1e9 : 0;
+    const pubNs = Number(msg.ts || data.ts || 0);
+    const markRaw = data.t_mark ?? msg.t_mark;
+    const markNs = Number(markRaw ?? pubNs);
     for (const [k, v] of Object.entries(data)) {
-      if (k === "ts" || k === "_from" || k === "type" || k === "hb" || k === "marker" || k === "markers" || k === "tf" || k === "tfs") continue;
+      if (k === "ts" || k === "t_mark" || k === "_from" || k === "type" || k === "hb" || k === "marker" || k === "markers" || k === "tf" || k === "tfs") continue;
       if (typeof v === "number") {
-        bus.addPoint(k, t, v);
+        bus.addPoint(k, pubNs, Number.isFinite(markNs) ? markNs : pubNs, v);
         continue;
       }
       if (isXyCurve(v)) bus.setCurve(k, { x: v.x, y: v.y, meta: v.meta });
@@ -100,7 +100,6 @@ export function WatchPage() {
   const [robots, setRobots] = useState<{ name: string; ip: string; data_port: number }[]>([]);
   const [manual, setManual] = useState("");
   const busRef = useRef<DataBus | null>(null);
-  const t0Ref = useRef<number | null>(null);
   const [running, setRunning] = useState(!!initialSender);
 
   const refresh = useCallback(async () => {
@@ -141,7 +140,7 @@ export function WatchPage() {
         }
         return;
       }
-      handleEvent(busRef.current, msg, t0Ref);
+      handleEvent(busRef.current, msg);
     },
     running
   );

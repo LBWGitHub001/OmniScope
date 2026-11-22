@@ -10,7 +10,7 @@ type MarkerRec = { t: number; ts?: number; marker: any };
 type Meta = {
   duration: number;
   t0_ns?: number;
-  series: Record<string, [number, number][]>;
+  series: Record<string, number[][]>;
   logs: LogRec[];
   frames: Frame[];
   markers?: MarkerRec[];

@@ -11,12 +11,23 @@
  * embedded SDK (<omniscope/mcu/mailbox.h>, target OmniScope::Embedded) instead.
  */
 
+#include <chrono>
+#include <cstdint>
+
 #include "omniscope/logger.hpp"
 #include "omniscope/remote_logger.hpp"
 #include "omniscope/marker.hpp"
 
 namespace omniscope
 {
+
+/// Unix 纪元纳秒（system_clock），与 SDK 内部 plot 发布时间戳同源。
+inline uint64_t now_ns()
+{
+  return std::chrono::duration_cast<std::chrono::nanoseconds>(
+           std::chrono::system_clock::now().time_since_epoch())
+    .count();
+}
 
 // ============================================================================
 // Lifecycle & Configuration
@@ -45,9 +56,17 @@ inline void shutdown()
 // ============================================================================
 
 /// 极简高频遥测上报，例如：omniscope::plot({{"yaw", 12.5}, {"pitch", -3.2}});
+/// SDK 出口始终写入 `ts`=发布时刻；调用方可通过 `t_mark` 或带 `t_mark_ns` 的重载写数据标记时间。
 inline void plot(const nlohmann::json & data)
 {
   RemoteLogger::instance().plot(data);
+}
+
+inline void plot(const nlohmann::json & data, uint64_t t_mark_ns)
+{
+  nlohmann::json j = data;
+  j["t_mark"] = t_mark_ns;
+  RemoteLogger::instance().plot(j);
 }
 
 // ============================================================================
@@ -105,10 +124,28 @@ inline void plot_marker(const Marker & marker)
   RemoteLogger::instance().plot_marker(marker);
 }
 
+inline void plot_marker(const Marker & marker, uint64_t t_mark_ns)
+{
+  nlohmann::json j;
+  j["marker"] = marker.to_json();
+  j["t_mark"] = t_mark_ns;
+  RemoteLogger::instance().plot(j);
+}
+
 /// 批量上报多个 3D Marker 标记
 inline void plot_markers(const std::vector<Marker> & markers)
 {
   RemoteLogger::instance().plot_markers(markers);
+}
+
+inline void plot_markers(const std::vector<Marker> & markers, uint64_t t_mark_ns)
+{
+  nlohmann::json arr = nlohmann::json::array();
+  for (const auto & m : markers) arr.push_back(m.to_json());
+  nlohmann::json j;
+  j["markers"] = arr;
+  j["t_mark"] = t_mark_ns;
+  RemoteLogger::instance().plot(j);
 }
 
 /// 上报一条 TF（parent → child）
@@ -117,10 +154,26 @@ inline void plot_tf(const TransformStamped & tf)
   RemoteLogger::instance().plot_tf(tf);
 }
 
+inline void plot_tf(const TransformStamped & tf, uint64_t t_mark_ns)
+{
+  nlohmann::json j;
+  j["tf"] = tf;
+  j["t_mark"] = t_mark_ns;
+  RemoteLogger::instance().plot(j);
+}
+
 /// 批量上报 TF
 inline void plot_tfs(const std::vector<TransformStamped> & tfs)
 {
   RemoteLogger::instance().plot_tfs(tfs);
+}
+
+inline void plot_tfs(const std::vector<TransformStamped> & tfs, uint64_t t_mark_ns)
+{
+  nlohmann::json j;
+  j["tfs"] = tfs;
+  j["t_mark"] = t_mark_ns;
+  RemoteLogger::instance().plot(j);
 }
 
 // ============================================================================

@@ -131,6 +131,16 @@ export function DebugWorkbench({
                     <option value="image">图像</option>
                     <option value="log">日志</option>
                   </select>
+                  {kind === "plot" && (
+                    <select
+                      value={data.axisMode}
+                      onChange={(event) => data.setAxisMode(event.target.value as "mark" | "publish")}
+                      aria-label="绘图时间轴"
+                    >
+                      <option value="mark">标记时间戳</option>
+                      <option value="publish">发布时间戳</option>
+                    </select>
+                  )}
                   {kind === "xy" && (
                     <select value={xySel} onChange={(event) => setXySelection(index, event.target.value)} aria-label="XY 曲线通道">
                       {data.xyChannels.length === 0 && <option value="">等待 XY 数据</option>}

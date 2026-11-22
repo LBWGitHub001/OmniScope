@@ -164,9 +164,11 @@ static RemoteLogger & RemoteLogger::instance();
 
 ```cpp
 void omniscope::plot(const nlohmann::json & data);
+void omniscope::plot(const nlohmann::json & data, uint64_t t_mark_ns);
+uint64_t omniscope::now_ns();
 ```
 
-极简高频遥测上报：一个 JSON 对象的键为通道名、值为数值，前端示波器按通道分色绘制。调用频率建议 ≤ 200Hz。
+极简高频遥测上报：一个 JSON 对象的键为通道名、值为数值，前端示波器按通道分色绘制。调用频率建议 ≤ 200Hz。SDK 始终把 `ts` 写成发布时刻；带 `t_mark_ns` 的重载（或 JSON 里的 `t_mark`）写入数据标记时间，Watch 绘图可在两者之间切换。
 
 **Parameters**
 
@@ -246,7 +248,9 @@ omniscope::error("Camera offline, code={}", 1007);
 
 ```cpp
 void omniscope::plot_marker(const Marker & marker);
+void omniscope::plot_marker(const Marker & marker, uint64_t t_mark_ns);
 void omniscope::plot_markers(const std::vector<Marker> & markers);
+void omniscope::plot_markers(const std::vector<Marker> & markers, uint64_t t_mark_ns);
 ```
 
 上报单个 / 批量 3D Marker。同一 `ns:id` 重复上报为就地更新；`lifetime` 到期自动消失。
@@ -281,7 +285,9 @@ ROS 2 `visualization_msgs/msg/Marker` 对齐结构。
 
 ```cpp
 void omniscope::plot_tf(const TransformStamped & tf);
+void omniscope::plot_tf(const TransformStamped & tf, uint64_t t_mark_ns);
 void omniscope::plot_tfs(const std::vector<TransformStamped> & tfs);
+void omniscope::plot_tfs(const std::vector<TransformStamped> & tfs, uint64_t t_mark_ns);
 ```
 
 上报 parent → child 变换。Host 用 TF 树把 Marker 的 `frame_id` 变到当前查看坐标系。

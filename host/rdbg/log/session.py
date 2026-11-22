@@ -7,7 +7,7 @@ from pathlib import Path
 from .rlog import iter_records
 
 MAX_BYTES = 1 << 30  # 1 GiB
-SKIP_KEYS = frozenset({"_from", "ts", "hb", "marker", "markers"})
+SKIP_KEYS = frozenset({"_from", "ts", "t_mark", "hb", "marker", "markers", "tf", "tfs"})
 
 
 def _is_number(v):
@@ -24,6 +24,7 @@ def load_session(path, max_bytes=MAX_BYTES):
     markers = []
     series = defaultdict(list)
     t0 = None
+    t0_mark = None
     mem = 0
     sender = ""
 
@@ -48,6 +49,14 @@ def load_session(path, max_bytes=MAX_BYTES):
             })
         else:
             obj = rec.get("obj") or {}
+            mark_raw = obj.get("t_mark", ts)
+            try:
+                mark_ns = int(mark_raw)
+            except (TypeError, ValueError):
+                mark_ns = ts
+            if t0_mark is None:
+                t0_mark = mark_ns
+            t_mark_sec = (mark_ns - t0_mark) / 1e9
             if "hb" in obj:
                 continue
             if isinstance(obj.get("level"), str) and isinstance(obj.get("msg"), str):
@@ -72,7 +81,7 @@ def load_session(path, max_bytes=MAX_BYTES):
                 if k in SKIP_KEYS or k in ("level", "msg"):
                     continue
                 if _is_number(v):
-                    series[k].append([t_sec, float(v)])
+                    series[k].append([t_sec, t_mark_sec, float(v)])
 
         if mem > max_bytes:
             raise MemoryError(
@@ -87,7 +96,7 @@ def load_session(path, max_bytes=MAX_BYTES):
     logs.sort(key=lambda e: e["t"])
     duration = frames[-1]["t"] if frames else 0.0
     if series:
-        last_t = max(pts[-1][0] for pts in series.values() if pts)
+        last_t = max(max(pts[-1][0], pts[-1][1]) for pts in series.values() if pts)
         duration = max(duration, last_t)
     if logs:
         duration = max(duration, logs[-1]["t"])

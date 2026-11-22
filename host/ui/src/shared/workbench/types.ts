@@ -2,8 +2,11 @@ import type { ExprFn } from "./expr";
 import type { Marker, TransformStamped } from "./markers";
 import type { XyCurve } from "./XyPane";
 
+export type PlotAxis = "mark" | "publish";
+export type PlotSample = { pub_ns: number; mark_ns: number; y: number };
+
 export type DataBus = {
-  addPoint: (field: string, t: number, v: number) => void;
+  addPoint: (field: string, pubNs: number, markNs: number, y: number) => void;
   addLog: (level: string, msg: string, ts?: number) => void;
   setImage: (name: string, objectUrl: string) => void;
   setStreams: (names: string[]) => void;
@@ -13,7 +16,7 @@ export type DataBus = {
   addTf?: (tf: TransformStamped) => void;
   addTfs?: (tfs: TransformStamped[]) => void;
   loadReplay: (
-    series: Record<string, [number, number][]>,
+    series: Record<string, number[][]>,
     logs: { t: number; ts?: number; level: string; msg: string }[],
     duration: number,
     markers?: { t: number; ts?: number; marker: Marker }[]

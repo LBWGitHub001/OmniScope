@@ -96,10 +96,13 @@ void Engine::shutdown()
 void Engine::plot(const nlohmann::json & data)
 {
   if (!running_) return;
-  uint64_t ts = now_ns();
   nlohmann::json j = data;
-  if (j.contains("ts") && j["ts"].is_number()) ts = j["ts"].get<uint64_t>();
-  else j["ts"] = ts;
+  const uint64_t pub = now_ns();
+  const bool has_mark = j.contains("t_mark") && j["t_mark"].is_number();
+  if (!has_mark && j.contains("ts") && j["ts"].is_number()) {
+    j["t_mark"] = j["ts"];
+  }
+  j["ts"] = pub;
   if (!j.contains("_from")) j["_from"] = cfg_.sender_name;
   uint8_t prio = 1;
   if (j.contains("level") && j["level"].is_string())
@@ -107,7 +110,7 @@ void Engine::plot(const nlohmann::json & data)
   {
     std::lock_guard<std::mutex> lock(var_mtx_);
     if (var_buf_.size() >= cfg_.var_buffer_size) var_buf_.erase(var_buf_.begin());
-    var_buf_.push_back({ts, j.dump(), prio});
+    var_buf_.push_back({pub, j.dump(), prio});
   }
   var_cv_.notify_one();
 }
