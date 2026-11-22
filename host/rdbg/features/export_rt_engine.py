@@ -58,9 +58,15 @@ class ExportFeature(Feature):
         body = json_body(handler)
         src = body.get("path") or body.get("onnx") or body.get("xml") or ""
         out = body.get("output") or body.get("engine") or ""
-        fp16 = body.get("fp16", True)
-        if isinstance(fp16, str):
-            fp16 = fp16.lower() not in ("0", "false", "fp32")
+        precision = str(body.get("precision") or "").lower()
+        if precision not in ("keep", "fp16", "fp32"):
+            fp16 = body.get("fp16", None)
+            if isinstance(fp16, str):
+                fp16 = fp16.lower() not in ("0", "false", "fp32", "keep")
+            if fp16 is None:
+                precision = "keep"
+            else:
+                precision = "fp16" if fp16 else "fp32"
         if not src:
             send_json(handler, {"ok": False, "error": "path required"}, code=400)
             return
@@ -110,11 +116,14 @@ class ExportFeature(Feature):
                 return
             if kind == "trtexec":
                 cmd = [exe, f"--onnx={onnx_path}", f"--saveEngine={out_path}"]
-                if fp16:
+                if precision == "fp16":
                     cmd.append("--fp16")
             else:
                 cmd = [exe, str(onnx_path), "-o", str(out_path)]
-                cmd.append("--fp16" if fp16 else "--fp32")
+                if precision == "fp16":
+                    cmd.append("--fp16")
+                elif precision == "fp32":
+                    cmd.append("--fp32")
             try:
                 proc = subprocess.Popen(
                     cmd,

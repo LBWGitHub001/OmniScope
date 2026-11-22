@@ -24,7 +24,8 @@ public:
 
 void usage()
 {
-  std::cerr << "Usage: omniscope_engine <model.onnx> -o <model.engine> [--fp16|--fp32]\n";
+  std::cerr << "Usage: omniscope_engine <model.onnx> -o <model.engine> [--fp16|--fp32]\n"
+            << "  不带精度参数时保持 ONNX 原有精度。\n";
 }
 
 }  // namespace
@@ -33,7 +34,7 @@ int main(int argc, char ** argv)
 {
   std::string onnx;
   std::string out;
-  bool fp16 = true;
+  bool fp16 = false;
   for (int i = 1; i < argc; ++i) {
     const std::string arg = argv[i];
     if (arg == "-o" && i + 1 < argc) out = argv[++i];

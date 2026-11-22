@@ -16,7 +16,7 @@ export function ExportPage() {
   const { base } = useInstance();
   const [path, setPath] = useState("");
   const [output, setOutput] = useState("");
-  const [fp16, setFp16] = useState(true);
+  const [precision, setPrecision] = useState("keep");
   const [job, setJob] = useState<Job | null>(null);
   const [err, setErr] = useState("");
 
@@ -40,7 +40,7 @@ export function ExportPage() {
       const res = await postJson<{ ok: boolean; job_id?: string; error?: string }>(`${base}/run`, {
         path,
         output: output || undefined,
-        fp16,
+        precision,
       });
       if (!res.ok || !res.job_id) throw new Error(res.error || "failed");
       setJob({ id: res.job_id, state: "running", elapsed_s: 0 });
@@ -78,7 +78,8 @@ export function ExportPage() {
           </div>
           <div className="form-row">
             <label>精度</label>
-            <select value={fp16 ? "fp16" : "fp32"} onChange={(e) => setFp16(e.target.value === "fp16")}>
+            <select value={precision} onChange={(e) => setPrecision(e.target.value)}>
+              <option value="keep">保持与原先一致</option>
               <option value="fp16">FP16</option>
               <option value="fp32">FP32</option>
             </select>
