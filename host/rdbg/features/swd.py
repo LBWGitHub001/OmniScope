@@ -97,7 +97,9 @@ class SwdFeature(Feature):
             default_proj = Path.cwd()
 
         self.project = str(default_proj)
-        self.symbols: List[str] = [DEFAULT_SYMBOL]
+        # Manual symbols are opt-in. OmniScope data structures are discovered
+        # independently from the ELF well-known symbols.
+        self.symbols: List[str] = []
         self.hz = DEFAULT_HZ
         self.host = DEFAULT_HOST
         self.telnet_port: Optional[int] = None
@@ -157,7 +159,8 @@ class SwdFeature(Feature):
         if "project" in config and config["project"]:
             self.project = str(Path(config["project"]).expanduser())
         if "symbols" in config and isinstance(config["symbols"], list):
-            self.symbols = [str(s).strip() for s in config["symbols"] if str(s).strip()][:MAX_SYMBOLS]
+            self.symbols = [str(s).strip() for s in config["symbols"]
+                            if str(s).strip() and str(s).strip() != DEFAULT_SYMBOL][:MAX_SYMBOLS]
         if "hz" in config:
             self.hz = float(config["hz"])
         if "host" in config:
