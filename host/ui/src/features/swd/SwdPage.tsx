@@ -24,6 +24,30 @@ import type {
 } from "./types";
 import "./swd.css";
 
+function OscilloscopeSettings({ channels, plotted, onToggle }: {
+  channels: Record<number, string>;
+  plotted: Record<string, boolean>;
+  onToggle: (name: string, enabled: boolean) => void;
+}) {
+  const [expanded, setExpanded] = useState(true);
+  const entries = Object.entries(channels).filter(([, name]) => name);
+  return (
+    <aside className="swd-scope-settings">
+      <div className="swd-settings-heading"><span>示波器设置</span><span className="mono swd-settings-count">{entries.length} 通道</span></div>
+      <button type="button" className="swd-settings-group" onClick={() => setExpanded((value) => !value)}>
+        <span>{expanded ? "▾" : "▸"} 固件 Plot</span><span className="mono">{entries.length}</span>
+      </button>
+      {expanded && <div className="swd-settings-channel-list">
+        {entries.length === 0 && <div className="swd-settings-empty">等待固件通道</div>}
+        {entries.map(([index, name]) => <label key={index} className="swd-settings-channel">
+          <input type="checkbox" checked={plotted[name] !== false} onChange={(event) => onToggle(name, event.target.checked)} />
+          <span>{name}</span>
+        </label>)}
+      </div>}
+    </aside>
+  );
+}
+
 export function SwdPage() {
   const { base } = useInstance();
   const [snap, setSnap] = useState<SwdSnapshot | null>(null);
@@ -541,36 +565,10 @@ export function SwdPage() {
       </div>
 
       <div className="swd-workspace">
-        <SymbolPanel
-          snap={snap}
-          search={search}
-          matches={matches}
-          searching={searching}
-          searchErr={searchErr}
-          watchEntries={watchEntries}
-          watchValues={watchValues}
-          watchArrays={watchArrays}
-          arrayExpanded={arrayExpanded}
-          historyRef={historyRef}
-          sparklines={sparklines}
-          plotted={plotted}
-          fieldMode={fieldMode}
-          editingSymbol={editingSymbol}
-          editVal={editVal}
-          writeStatus={writeStatus}
-          onSearchChange={setSearch}
-          onAddSymbol={addSymbol}
-          onRemoveSymbol={removeSymbol}
-          onToggleArray={(name, expanded) => setArrayExpanded((prev) => ({ ...prev, [name]: expanded }))}
-          onTogglePlot={(name, enabled) => setPlotted((prev) => ({ ...prev, [name]: enabled }))}
-          onModeChange={(name, mode) => setFieldMode((prev) => ({ ...prev, [name]: mode }))}
-          onStartEdit={(name, value) => {
-            setEditingSymbol(name);
-            setEditVal(value);
-          }}
-          onEditValueChange={setEditVal}
-          onCancelEdit={() => setEditingSymbol(null)}
-          onWriteSymbol={writeSymbol}
+        <OscilloscopeSettings
+          channels={plotChNames}
+          plotted={plotPlotted}
+          onToggle={(name, enabled) => setPlotPlotted((prev) => ({ ...prev, [name]: enabled }))}
         />
 
         <ChartPanel
@@ -605,6 +603,40 @@ export function SwdPage() {
             />
           )}
         </ChartPanel>
+
+        <SymbolPanel
+          snap={snap}
+          search={search}
+          matches={matches}
+          searching={searching}
+          searchErr={searchErr}
+          watchEntries={watchEntries}
+          watchValues={watchValues}
+          watchArrays={watchArrays}
+          arrayExpanded={arrayExpanded}
+          historyRef={historyRef}
+          sparklines={sparklines}
+          plotted={plotted}
+          fieldMode={fieldMode}
+          editingSymbol={editingSymbol}
+          editVal={editVal}
+          writeStatus={writeStatus}
+          onSearchChange={setSearch}
+          onAddSymbol={addSymbol}
+          onRemoveSymbol={removeSymbol}
+          onToggleArray={(name, expanded) => setArrayExpanded((prev) => ({ ...prev, [name]: expanded }))}
+          onTogglePlot={(name, enabled) => setPlotted((prev) => ({ ...prev, [name]: enabled }))}
+          onModeChange={(name, mode) => setFieldMode((prev) => ({ ...prev, [name]: mode }))}
+          onStartEdit={(name, value) => {
+            setEditingSymbol(name);
+            setEditVal(value);
+          }}
+          onEditValueChange={setEditVal}
+          onCancelEdit={() => setEditingSymbol(null)}
+          onWriteSymbol={writeSymbol}
+        />
+
+
       </div>
     </div>
   );

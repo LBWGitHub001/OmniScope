@@ -1082,3 +1082,82 @@
     display: none;
   }
 }
+
+/* Oscilloscope-first workspace: channel selection, plot, then watch data. */
+.swd-scope-settings {
+  flex: 0 0 230px;
+  width: 230px;
+  min-width: 0;
+  min-height: 0;
+  overflow-y: auto;
+  background: var(--surface);
+  border-right: 1px solid var(--border);
+}
+
+.swd-settings-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 14px 14px 10px;
+  color: var(--text-strong);
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.swd-settings-count {
+  color: var(--muted);
+  font-size: 10px;
+  font-weight: 500;
+}
+
+.swd-settings-group {
+  display: flex;
+  width: calc(100% - 20px);
+  align-items: center;
+  justify-content: space-between;
+  margin: 4px 10px 0;
+  padding: 8px 6px;
+  color: var(--text-strong);
+  font-size: 12px;
+  text-align: left;
+  background: transparent;
+  border: 0;
+  border-bottom: 1px solid var(--hairline);
+}
+
+.swd-settings-channel-list {
+  padding: 6px 14px 14px;
+}
+
+.swd-settings-channel {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  padding: 8px 4px;
+  color: var(--text);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.swd-settings-channel input {
+  accent-color: var(--accent);
+}
+
+.swd-settings-empty {
+  padding: 12px 4px;
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.swd-workspace > .swd-scope-panel {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.swd-workspace > .swd-symbol-panel {
+  order: 3;
+  flex: 0 0 360px;
+  width: 360px;
+  border-right: 0;
+  border-left: 1px solid var(--border);
+}
