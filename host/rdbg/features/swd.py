@@ -374,6 +374,10 @@ class SwdFeature(Feature):
                 raw = self._io_read(self.plot_addr + PLOT_HEADER_SIZE,
                                     PLOT_MAX_CHANNELS * PLOT_CHANNEL_SIZE)
                 channels = parse_plot_channels(raw, hdr["channel_count"])
+                # SWD reads are not atomic with firmware channel registration.
+                # Retry instead of caching an active channel with an empty name.
+                if any(channel["active"] and not channel["name"] for channel in channels):
+                    return
                 with self._swd_lock:
                     self.plot_ok = True
                     self.plot_channels = channels
