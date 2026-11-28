@@ -1,6 +1,7 @@
 """Read RemoteLogger local .rlog (v1 JSON-only RLOG, v2 RLG2 json+jpeg)."""
 
 import json
+import os
 import struct
 import sys
 from pathlib import Path
@@ -69,6 +70,70 @@ def iter_records(path, include_jpeg=True):
                 f"(want 0x{MAGIC_V1:08x} or 0x{MAGIC_V2:08x}): {p}",
                 file=sys.stderr,
             )
+
+
+def iter_record_locs(path):
+    """Yield record locations without loading JPEG bytes.
+
+    JSON records skip the body as well; callers seek ``payload_off`` when they
+    need the text. Image records still parse the small JSON meta header.
+
+    Each item::
+
+        {
+          "kind": "json" | "img",
+          "ts": int,
+          "payload_off": int,  # JSON body or JPEG bytes
+          "payload_len": int,
+          "meta": dict,        # images only
+        }
+
+    @param path: `.rlog` 文件路径。
+    @return: 记录位置的迭代器；打不开或魔数错误时为空。
+    """
+    p = Path(path)
+    try:
+        fp = p.open("rb")
+    except OSError as e:
+        print(f"[rlog] open failed: {e}", file=sys.stderr)
+        return
+
+    with fp:
+        hdr = _read_exact(fp, 4)
+        if hdr is None:
+            print(f"[rlog] too short: {p}", file=sys.stderr)
+            return
+        magic = struct.unpack("<I", hdr)[0]
+        fp.seek(0, os.SEEK_END)
+        end = fp.tell()
+        fp.seek(4)
+        if magic == MAGIC_V1:
+            yield from _iter_v1_locs(fp, end)
+        elif magic == MAGIC_V2:
+            yield from _iter_v2_locs(fp, end)
+        else:
+            print(
+                f"[rlog] bad magic 0x{magic:08x} "
+                f"(want 0x{MAGIC_V1:08x} or 0x{MAGIC_V2:08x}): {p}",
+                file=sys.stderr,
+            )
+
+
+def read_bytes(path, offset, length):
+    """Read ``length`` bytes at ``offset``.
+
+    @param path: 文件路径。
+    @param offset: 起始偏移。
+    @param length: 字节数。
+    @return: 读到的字节；截断时返回 ``None``。
+    @raises OSError: 打开失败。
+    """
+    with Path(path).open("rb") as fp:
+        fp.seek(offset)
+        buf = fp.read(length)
+        if len(buf) != length:
+            return None
+        return buf
 
 
 def summarize(path):
@@ -140,7 +205,7 @@ def _iter_v2(fp, include_jpeg):
                     return
             else:
                 cur = fp.tell()
-                fp.seek(0, 2)
+                fp.seek(0, os.SEEK_END)
                 end = fp.tell()
                 if cur + jpg_len > end:
                     print("[rlog] truncated jpeg, stop", file=sys.stderr)
@@ -153,6 +218,86 @@ def _iter_v2(fp, include_jpeg):
                 "meta": _meta_from(meta_raw),
                 "jpeg": jpeg,
                 "jpeg_len": jpg_len,
+            }
+        else:
+            print(f"[rlog] unknown type 0x{typ:02x}, stop", file=sys.stderr)
+            return
+
+
+def _iter_v1_locs(fp, end):
+    while True:
+        hdr_off = fp.tell()
+        hdr = _read_exact(fp, 12)
+        if hdr is None:
+            return
+        ts, length = struct.unpack("<QI", hdr)
+        payload_off = fp.tell()
+        if payload_off + length > end:
+            print("[rlog] truncated v1 record, stop", file=sys.stderr)
+            return
+        fp.seek(length, os.SEEK_CUR)
+        yield {
+            "kind": "json",
+            "ts": ts,
+            "payload_off": payload_off,
+            "payload_len": length,
+            "rec_off": hdr_off,
+        }
+
+
+def _iter_v2_locs(fp, end):
+    while True:
+        rec_off = fp.tell()
+        hdr = _read_exact(fp, 1 + 8)
+        if hdr is None:
+            return
+        typ = hdr[0]
+        ts = struct.unpack_from("<Q", hdr, 1)[0]
+        if typ == REC_JSON:
+            ln = _read_exact(fp, 4)
+            if ln is None:
+                print("[rlog] truncated json header, stop", file=sys.stderr)
+                return
+            length = struct.unpack("<I", ln)[0]
+            payload_off = fp.tell()
+            if payload_off + length > end:
+                print("[rlog] truncated json, stop", file=sys.stderr)
+                return
+            fp.seek(length, os.SEEK_CUR)
+            yield {
+                "kind": "json",
+                "ts": ts,
+                "payload_off": payload_off,
+                "payload_len": length,
+                "rec_off": rec_off,
+            }
+        elif typ == REC_IMG:
+            ln = _read_exact(fp, 4)
+            if ln is None:
+                print("[rlog] truncated img meta header, stop", file=sys.stderr)
+                return
+            meta_len = struct.unpack("<I", ln)[0]
+            meta_raw = _read_exact(fp, meta_len)
+            if meta_raw is None:
+                print("[rlog] truncated img meta, stop", file=sys.stderr)
+                return
+            ln = _read_exact(fp, 4)
+            if ln is None:
+                print("[rlog] truncated jpeg header, stop", file=sys.stderr)
+                return
+            jpg_len = struct.unpack("<I", ln)[0]
+            payload_off = fp.tell()
+            if payload_off + jpg_len > end:
+                print("[rlog] truncated jpeg, stop", file=sys.stderr)
+                return
+            fp.seek(jpg_len, os.SEEK_CUR)
+            yield {
+                "kind": "img",
+                "ts": ts,
+                "payload_off": payload_off,
+                "payload_len": jpg_len,
+                "rec_off": rec_off,
+                "meta": _meta_from(meta_raw),
             }
         else:
             print(f"[rlog] unknown type 0x{typ:02x}, stop", file=sys.stderr)

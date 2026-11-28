@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { postJson, stopFeature } from "../../shared/api";
+import { getJson, postJson, stopFeature } from "../../shared/api";
 import { DebugWorkbench } from "../../shared/workbench/DebugWorkbench";
 import type { DataBus } from "../../shared/workbench/types";
 import { useInstance } from "../../shared/instance";
@@ -15,6 +15,11 @@ type Meta = {
   frames: Frame[];
   markers?: MarkerRec[];
   file?: string;
+  gen?: number;
+  t_begin?: number;
+  t_end?: number;
+  chunk?: number;
+  chunks?: number;
 };
 
 export function ReplayPage() {
@@ -32,9 +37,26 @@ export function ReplayPage() {
   const playRef = useRef({ wall: 0, t0: 0 });
   const lastImg = useRef<Record<string, number>>({});
   const rafRef = useRef(0);
+  const genRef = useRef(0);
+  const cursorTimer = useRef(0);
+  const pendingCursor = useRef(0);
 
   tRef.current = t;
   rateRef.current = rate;
+
+  const reportCursor = useCallback(
+    (time: number) => {
+      pendingCursor.current = time;
+      if (cursorTimer.current) return;
+      cursorTimer.current = window.setTimeout(() => {
+        cursorTimer.current = 0;
+        void postJson(`${inst.base}/cursor`, { t: pendingCursor.current }).catch(() => {
+          /* ignore */
+        });
+      }, 200);
+    },
+    [inst.base]
+  );
 
   const applyImages = useCallback(async (time: number) => {
     const m = metaRef.current;
@@ -75,9 +97,10 @@ export function ReplayPage() {
       if (playing || keepPlay) {
         playRef.current = { wall: performance.now(), t0: next };
       }
+      reportCursor(next);
       void applyImages(next);
     },
-    [applyImages, playing]
+    [applyImages, playing, reportCursor]
   );
 
   const onBus = useCallback((b: DataBus) => {
@@ -92,6 +115,7 @@ export function ReplayPage() {
       if (!res.ok || !res.meta) throw new Error(res.error || "load failed");
       setMeta(res.meta);
       metaRef.current = res.meta;
+      genRef.current = res.meta.gen || 0;
       lastImg.current = {};
       busRef.current?.clear();
       busRef.current?.loadReplay(
@@ -106,6 +130,7 @@ export function ReplayPage() {
       if (names.length) busRef.current?.setStreams(names);
       setT(0);
       tRef.current = 0;
+      reportCursor(0);
       void applyImages(0);
     } catch (e) {
       setErr(String(e));
@@ -123,17 +148,68 @@ export function ReplayPage() {
         setT(dur);
         tRef.current = dur;
         setPlaying(false);
+        reportCursor(dur);
         void applyImages(dur);
         return;
       }
       setT(next);
       tRef.current = next;
+      reportCursor(next);
       void applyImages(next);
       rafRef.current = requestAnimationFrame(loop);
     };
     rafRef.current = requestAnimationFrame(loop);
     return () => cancelAnimationFrame(rafRef.current);
-  }, [playing, meta, applyImages]);
+  }, [playing, meta, applyImages, reportCursor]);
+
+  useEffect(() => {
+    if (!meta) return;
+    let cancelled = false;
+    const poll = async () => {
+      try {
+        const win = await getJson<Meta & { changed?: boolean }>(
+          `${inst.base}/window?gen=${genRef.current}`
+        );
+        if (cancelled || !win.changed) return;
+        genRef.current = win.gen || 0;
+        const prev = metaRef.current;
+        const next: Meta = {
+          ...(prev || win),
+          series: win.series || {},
+          logs: win.logs || [],
+          markers: win.markers || [],
+          gen: win.gen,
+          t_begin: win.t_begin,
+          t_end: win.t_end,
+          chunk: win.chunk,
+          chunks: win.chunks,
+          duration: prev?.duration ?? win.duration,
+          frames: prev?.frames?.length ? prev.frames : win.frames || [],
+          file: prev?.file || win.file,
+        };
+        metaRef.current = next;
+        setMeta(next);
+        busRef.current?.loadReplay(
+          next.series || {},
+          next.logs || [],
+          next.duration || 0,
+          next.markers || []
+        );
+      } catch {
+        /* ignore */
+      }
+    };
+    const id = window.setInterval(poll, 250);
+    void poll();
+    return () => {
+      cancelled = true;
+      clearInterval(id);
+    };
+  }, [meta?.file, inst.base]);
+
+  useEffect(() => () => {
+    if (cursorTimer.current) window.clearTimeout(cursorTimer.current);
+  }, []);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -244,7 +320,16 @@ export function ReplayPage() {
             {t.toFixed(2)}s / {(meta.duration || 0).toFixed(2)}s
           </span>
           <div className="replay-hint">
-            <span>全量曲线/日志 · 拖橙线或点日志跳转</span>
+            <span>
+              按块加载
+              {meta.chunks != null
+                ? ` · 块 ${(meta.chunk ?? 0) + 1}/${meta.chunks}`
+                : ""}
+              {meta.t_begin != null && meta.t_end != null
+                ? ` · ${meta.t_begin.toFixed(2)}–${meta.t_end.toFixed(2)}s`
+                : ""}
+              {" · 拖橙线或点日志跳转"}
+            </span>
             <span>·</span>
             <span><kbd>←</kbd> <kbd>→</kbd> ±0.05s</span>
             <span>·</span>

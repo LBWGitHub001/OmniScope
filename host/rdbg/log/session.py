@@ -6,7 +6,6 @@ from pathlib import Path
 
 from .rlog import iter_records
 
-MAX_BYTES = 1 << 30  # 1 GiB
 SKIP_KEYS = frozenset({"_from", "ts", "t_mark", "hb", "marker", "markers", "tf", "tfs"})
 
 
@@ -14,7 +13,110 @@ def _is_number(v):
     return isinstance(v, (int, float)) and not isinstance(v, bool)
 
 
-def load_session(path, max_bytes=MAX_BYTES):
+def ingest_record(rec, t0, t0_mark, frames, logs, markers, series, sender):
+    """把一条已解码记录写入曲线 / 日志 / 图像列表。
+
+    @param rec: ``iter_records`` 风格的记录。
+    @param t0: 文件首条时间戳（ns）。
+    @param t0_mark: 曲线 mark 轴原点（ns）。
+    @param frames: 图像列表，原地追加。
+    @param logs: 日志列表，原地追加。
+    @param markers: marker 列表，原地追加。
+    @param series: ``defaultdict(list)``，原地追加。
+    @param sender: 当前已知发送者，仅用于判断是否还要推断。
+    @return: 本条计入的 JPEG 字节数。
+    """
+    ts = int(rec.get("ts") or 0)
+    t_sec = (ts - t0) / 1e9
+    mem = 0
+
+    if rec.get("kind") == "img":
+        jpeg = rec.get("jpeg") or b""
+        mem = len(jpeg)
+        meta = rec.get("meta") or {}
+        frames.append({
+            "t": t_sec,
+            "meta": meta,
+            "jpeg": jpeg,
+        })
+        return mem
+
+    obj = rec.get("obj") or {}
+    mark_raw = obj.get("t_mark", ts)
+    try:
+        mark_ns = int(mark_raw)
+    except (TypeError, ValueError):
+        mark_ns = ts
+    t_mark_sec = (mark_ns - t0_mark) / 1e9
+    if "hb" in obj:
+        return 0
+    if isinstance(obj.get("level"), str) and isinstance(obj.get("msg"), str):
+        logs.append({
+            "t": t_sec,
+            "ts": ts,
+            "level": obj["level"],
+            "msg": obj["msg"],
+        })
+        return 0
+    if "marker" in obj and isinstance(obj["marker"], dict):
+        markers.append({"t": t_sec, "ts": ts, "marker": obj["marker"]})
+    elif "markers" in obj and isinstance(obj["markers"], list):
+        for m in obj["markers"]:
+            if isinstance(m, dict):
+                markers.append({"t": t_sec, "ts": ts, "marker": m})
+    for k, v in obj.items():
+        if k in SKIP_KEYS or k in ("level", "msg"):
+            continue
+        if _is_number(v):
+            series[k].append([t_sec, t_mark_sec, float(v)])
+    return 0
+
+
+def session_from_parts(
+    file_name,
+    path,
+    sender,
+    t0,
+    duration,
+    mem,
+    frames,
+    logs,
+    markers,
+    series,
+    fields,
+    **extra
+):
+    """组装 session dict。
+
+    @return: 与历史 ``load_session`` 相同键的字典，可带额外字段。
+    """
+    out = {
+        "file": file_name,
+        "path": path,
+        "sender": sender,
+        "t0_ns": t0,
+        "duration": duration,
+        "memory_bytes": mem,
+        "frames": frames,
+        "logs": logs,
+        "markers": markers,
+        "series": series,
+        "fields": fields,
+    }
+    out.update(extra)
+    return out
+
+
+def load_session(path, max_bytes=None):
+    """顺序读入整份日志。``max_bytes`` 已忽略，大文件请用按块加载。
+
+    @param path: `.rlog` 路径。
+    @param max_bytes: 保留参数，不再限制内存。
+    @return: session dict。
+    @raises FileNotFoundError: 不是文件。
+    @raises ValueError: 空日志。
+    """
+    del max_bytes
     p = Path(path)
     if not p.is_file():
         raise FileNotFoundError(p)
@@ -32,62 +134,29 @@ def load_session(path, max_bytes=MAX_BYTES):
         ts = int(rec.get("ts") or 0)
         if t0 is None:
             t0 = ts
-        t_sec = (ts - t0) / 1e9
-
-        if rec.get("kind") == "img":
-            jpeg = rec.get("jpeg") or b""
-            mem += len(jpeg)
-            meta = rec.get("meta") or {}
-            if not sender:
-                frm = meta.get("_from")
-                if isinstance(frm, str) and frm:
-                    sender = frm
-            frames.append({
-                "t": t_sec,
-                "meta": meta,
-                "jpeg": jpeg,
-            })
-        else:
+        if rec.get("kind") != "img" and t0_mark is None:
             obj = rec.get("obj") or {}
-            mark_raw = obj.get("t_mark", ts)
-            try:
-                mark_ns = int(mark_raw)
-            except (TypeError, ValueError):
-                mark_ns = ts
-            if t0_mark is None:
-                t0_mark = mark_ns
-            t_mark_sec = (mark_ns - t0_mark) / 1e9
-            if "hb" in obj:
-                continue
-            if isinstance(obj.get("level"), str) and isinstance(obj.get("msg"), str):
-                logs.append({
-                    "t": t_sec,
-                    "ts": ts,
-                    "level": obj["level"],
-                    "msg": obj["msg"],
-                })
-                continue
-            if "marker" in obj and isinstance(obj["marker"], dict):
-                markers.append({"t": t_sec, "ts": ts, "marker": obj["marker"]})
-            elif "markers" in obj and isinstance(obj["markers"], list):
-                for m in obj["markers"]:
-                    if isinstance(m, dict):
-                        markers.append({"t": t_sec, "ts": ts, "marker": m})
-            if not sender:
-                frm = obj.get("_from")
-                if isinstance(frm, str) and frm:
-                    sender = frm
-            for k, v in obj.items():
-                if k in SKIP_KEYS or k in ("level", "msg"):
-                    continue
-                if _is_number(v):
-                    series[k].append([t_sec, t_mark_sec, float(v)])
-
-        if mem > max_bytes:
-            raise MemoryError(
-                f"log payload exceeds {max_bytes // (1 << 20)} MiB limit "
-                f"(currently ~{mem // (1 << 20)} MiB)"
-            )
+            if "hb" not in obj:
+                mark_raw = obj.get("t_mark", ts)
+                try:
+                    t0_mark = int(mark_raw)
+                except (TypeError, ValueError):
+                    t0_mark = ts
+        if t0_mark is None:
+            t0_mark = t0
+        before = len(frames)
+        mem += ingest_record(
+            rec, t0, t0_mark, frames, logs, markers, series, sender
+        )
+        if not sender:
+            if rec.get("kind") == "img":
+                frm = (rec.get("meta") or {}).get("_from")
+            else:
+                frm = (rec.get("obj") or {}).get("_from")
+            if isinstance(frm, str) and frm:
+                sender = frm
+        if rec.get("kind") == "img" and len(frames) > before:
+            frames[-1]["i"] = len(frames) - 1
 
     if t0 is None:
         raise ValueError("empty log")
@@ -102,27 +171,25 @@ def load_session(path, max_bytes=MAX_BYTES):
         duration = max(duration, logs[-1]["t"])
 
     fields = sorted(series.keys())
-    return {
-        "file": p.name,
-        "path": str(p.resolve()),
-        "sender": sender or p.stem,
-        "t0_ns": t0,
-        "duration": duration,
-        "memory_bytes": mem,
-        "frames": frames,
-        "logs": logs,
-        "markers": markers,
-        "series": {k: series[k] for k in fields},
-        "fields": fields,
-    }
+    return session_from_parts(
+        p.name,
+        str(p.resolve()),
+        sender or p.stem,
+        t0,
+        duration,
+        mem,
+        frames,
+        logs,
+        markers,
+        {k: series[k] for k in fields},
+        fields,
+        t0_mark_ns=t0_mark,
+    )
 
 
-def load_session_or_exit(path, max_bytes=MAX_BYTES):
+def load_session_or_exit(path, max_bytes=None):
     try:
         sess = load_session(path, max_bytes=max_bytes)
-    except MemoryError as e:
-        print(f"[replay] {e}", file=sys.stderr)
-        raise SystemExit(2) from e
     except (FileNotFoundError, ValueError) as e:
         print(f"[replay] {e}", file=sys.stderr)
         raise SystemExit(1) from e

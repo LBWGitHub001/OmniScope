@@ -38,7 +38,7 @@ def _parser():
     rpl.add_argument("rlog", help="path to .rlog")
     rpl.add_argument("--host", default="127.0.0.1", help="HTTP bind address")
     rpl.add_argument("--port", type=int, default=8765, help="HTTP port (auto +1 if busy)")
-    rpl.add_argument("--max-mb", type=int, default=1024, help="preload memory cap in MiB")
+    rpl.add_argument("--max-mb", type=int, default=1024, help="ignored; replay loads by chunk")
     rpl.add_argument("--no-browser", action="store_true", help="do not open a browser")
 
     dump = sub.add_parser("dump", help="export .rlog to a folder (log/plot/video)")

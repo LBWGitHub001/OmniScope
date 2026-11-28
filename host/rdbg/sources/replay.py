@@ -1,4 +1,4 @@
-"""Replay source — preload .rlog and serve meta / JPEG on the HTTP shell."""
+"""Replay source — serve meta / JPEG on the HTTP shell."""
 
 import base64
 import json
@@ -7,11 +7,26 @@ from ..log.session import load_session_or_exit
 
 
 def public_meta(session):
-    frames = [
-        {"i": i, "t": f["t"], "meta": f.get("meta") or {}}
-        for i, f in enumerate(session.get("frames") or [])
-    ]
-    return {
+    """对外 JSON：帧列表不含像素。
+
+    @param session: session dict 或带 ``snapshot()`` 的按块对象。
+    @return: 可 JSON 序列化的 meta。
+    """
+    if hasattr(session, "snapshot"):
+        session = session.snapshot()
+    frames = session.get("frames") or []
+    # 全文件目录已经是 {i,t,meta}；旧的整包 session 则带 jpeg，这里剥掉。
+    out_frames = []
+    for i, f in enumerate(frames):
+        if "i" in f and "jpeg" not in f and "b64" not in f:
+            out_frames.append({"i": f["i"], "t": f["t"], "meta": f.get("meta") or {}})
+        else:
+            out_frames.append({
+                "i": f.get("i", i),
+                "t": f["t"],
+                "meta": f.get("meta") or {},
+            })
+    meta = {
         "file": session.get("file", ""),
         "path": session.get("path", ""),
         "sender": session.get("sender", ""),
@@ -20,10 +35,14 @@ def public_meta(session):
         "memory_bytes": session.get("memory_bytes", 0),
         "fields": session.get("fields") or [],
         "series": session.get("series") or {},
-        "frames": frames,
+        "frames": out_frames,
         "logs": session.get("logs") or [],
         "markers": session.get("markers") or [],
     }
+    for key in ("gen", "chunk", "loaded", "chunks", "t_begin", "t_end"):
+        if key in session:
+            meta[key] = session[key]
+    return meta
 
 
 class ReplaySource:
@@ -92,5 +111,5 @@ class ReplaySource:
 
 
 def load_or_exit(rlog, max_mb=1024):
-    max_bytes = max(64, int(max_mb)) << 20
-    return load_session_or_exit(str(rlog), max_bytes=max_bytes)
+    del max_mb
+    return load_session_or_exit(str(rlog))

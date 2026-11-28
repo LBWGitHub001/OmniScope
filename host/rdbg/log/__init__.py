@@ -1,1 +1,1 @@
-"""Local .rlog parse and in-memory session."""
+"""Local .rlog parse, chunked replay, and dump."""

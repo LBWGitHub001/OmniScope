@@ -21,57 +21,97 @@ def _fmt_line(t_rel, typ, body):
     return f"[{t_rel:.6f}][{typ}]-----{body}"
 
 
-def _write_video(frames, out_path, fps):
-    """Encode list of JPEG bytes to mp4. Returns True on success."""
-    if not frames:
-        return False
-    try:
-        import cv2
-        import numpy as np
-    except ImportError:
-        print("[dump] opencv not installed; skip video "
-              "(use host/.venv via dump.sh, or pip install opencv-python-headless)",
-              file=sys.stderr)
-        return False
+class _VideoSink:
+    """逐帧解码写入 mp4，不把整段 JPEG 留在内存。"""
 
-    decoded = []
-    for jpeg in frames:
-        arr = np.frombuffer(jpeg, dtype=np.uint8)
-        img = cv2.imdecode(arr, cv2.IMREAD_COLOR)
-        if img is not None:
-            decoded.append(img)
-    if not decoded:
-        print("[dump] no decodable JPEG frames; skip video", file=sys.stderr)
-        return False
+    def __init__(self, out_path, fps):
+        self.out_path = Path(out_path)
+        self.fps = float(fps)
+        self.writer = None
+        self.cv2 = None
+        self.np = None
+        self.w0 = 0
+        self.h0 = 0
+        self.n = 0
+        self._failed = False
 
-    h0 = max(im.shape[0] for im in decoded)
-    w0 = max(im.shape[1] for im in decoded)
-    # even dims for some encoders
-    w0 += w0 % 2
-    h0 += h0 % 2
+    def add(self, jpeg):
+        if self._failed or not jpeg:
+            return
+        if self.cv2 is None:
+            try:
+                import cv2
+                import numpy as np
+            except ImportError:
+                print(
+                    "[dump] opencv not installed; skip video "
+                    "(use host/.venv via dump.sh, or pip install "
+                    "opencv-python-headless)",
+                    file=sys.stderr,
+                )
+                self._failed = True
+                return
+            self.cv2 = cv2
+            self.np = np
 
-    out_path = Path(out_path)
-    fourcc = cv2.VideoWriter_fourcc(*"mp4v")
-    writer = cv2.VideoWriter(str(out_path), fourcc, float(fps), (w0, h0))
-    if not writer.isOpened():
-        print(f"[dump] VideoWriter failed: {out_path}", file=sys.stderr)
-        return False
+        arr = self.np.frombuffer(jpeg, dtype=self.np.uint8)
+        img = self.cv2.imdecode(arr, self.cv2.IMREAD_COLOR)
+        if img is None:
+            return
 
-    for img in decoded:
+        if self.writer is None:
+            h0, w0 = img.shape[:2]
+            w0 += w0 % 2
+            h0 += h0 % 2
+            fourcc = self.cv2.VideoWriter_fourcc(*"mp4v")
+            writer = self.cv2.VideoWriter(
+                str(self.out_path), fourcc, self.fps, (w0, h0)
+            )
+            if not writer.isOpened():
+                print(f"[dump] VideoWriter failed: {self.out_path}", file=sys.stderr)
+                self._failed = True
+                return
+            self.writer = writer
+            self.w0 = w0
+            self.h0 = h0
+
         h, w = img.shape[:2]
-        if (h, w) != (h0, w0):
-            canvas = np.zeros((h0, w0, 3), dtype=img.dtype)
-            canvas[:h, :w] = img
+        if (h, w) != (self.h0, self.w0):
+            canvas = self.np.zeros((self.h0, self.w0, 3), dtype=img.dtype)
+            hh = min(h, self.h0)
+            ww = min(w, self.w0)
+            canvas[:hh, :ww] = img[:hh, :ww]
             img = canvas
-        writer.write(img)
-    writer.release()
-    return out_path.is_file() and out_path.stat().st_size > 0
+        self.writer.write(img)
+        self.n += 1
+
+    def close(self):
+        if self.writer is not None:
+            self.writer.release()
+            self.writer = None
+        ok = (
+            not self._failed
+            and self.n > 0
+            and self.out_path.is_file()
+            and self.out_path.stat().st_size > 0
+        )
+        if not ok and self.out_path.exists() and self.n == 0:
+            try:
+                self.out_path.unlink()
+            except OSError:
+                pass
+        return ok
 
 
 def dump_rlog(path, out_dir, fps=10.0):
     """Write log.txt / plot.txt / images.mp4 under out_dir.
 
-    Returns dict with counts.
+    按记录流式写出：日志/曲线立刻落盘，图像解码一帧写入一帧。
+
+    @param path: `.rlog` 路径。
+    @param out_dir: 输出目录。
+    @param fps: 视频帧率。
+    @return: 含计数的 dict。
     """
     p = Path(path)
     out = Path(out_dir)
@@ -80,10 +120,10 @@ def dump_rlog(path, out_dir, fps=10.0):
     log_path = out / "log.txt"
     plot_path = out / "plot.txt"
     video_path = out / "images.mp4"
+    sink = _VideoSink(video_path, fps)
 
     t0 = None
     n_log = n_plot = n_img = 0
-    frames = []
 
     with log_path.open("w", encoding="utf-8") as log_fp, \
          plot_path.open("w", encoding="utf-8") as plot_fp:
@@ -102,9 +142,7 @@ def dump_rlog(path, out_dir, fps=10.0):
 
             if kind == "img":
                 n_img += 1
-                jpeg = rec.get("jpeg") or b""
-                if jpeg:
-                    frames.append(jpeg)
+                sink.add(rec.get("jpeg") or b"")
                 continue
 
             obj = rec.get("obj") or {}
@@ -122,14 +160,9 @@ def dump_rlog(path, out_dir, fps=10.0):
             log_fp.write("# (empty or unreadable file)\n")
             plot_fp.write("# (empty or unreadable file)\n")
 
-    video_ok = False
-    if frames:
-        video_ok = _write_video(frames, video_path, fps)
-        if not video_ok and video_path.exists():
-            try:
-                video_path.unlink()
-            except OSError:
-                pass
+    video_ok = sink.close()
+    if n_img and not video_ok and sink.cv2 is not None and sink.n == 0:
+        print("[dump] no decodable JPEG frames; skip video", file=sys.stderr)
 
     return {
         "n_log": n_log,
