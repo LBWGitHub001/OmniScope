@@ -357,9 +357,9 @@ apps.hub_app.run(host="0.0.0.0", port=8080, no_browser=False, open_path="/") -> 
 
 唯一入口进程。`python -m rdbg watch` / `calibrate` / `replay` / `swd` 走 `cli._open_hub`，打开门户首页。
 
-### 4.11 `rdbg.swd.proto`
+### 4.11 `rdbg.swd`
 
-`parse_plot_header` / `parse_plot_channels` / `parse_plot_points` / `parse_watch_table` / `decode_scalar` / `encode_scalar` 只处理 OMPL / OMWT 字节。OpenOCD telnet 仍在 `swd/client.py`。
+`proto.py` 只处理 OMPL / OMWT 字节。`client.py` 是 OpenOCD telnet。`bandwidth.BandwidthMeter` 计 1 秒流量；`link.SwdLink` 序列化读写；`sampler.Sampler` 负责连接和采样循环。`SerialLink` 与 `Recorder` 仍由 `SwdFeature` 持有。HTTP 路由仍在 `features/swd.py`。
 
 ---
 
