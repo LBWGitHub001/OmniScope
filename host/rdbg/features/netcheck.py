@@ -11,12 +11,13 @@ import uuid
 from ..net.beacon import Beacon
 from ..net.nchk import NchkPacket
 from ..net.socket import UdpSocket
-from .base import Feature, json_body, send_json
+from .base import json_body, send_json
+from .idle import IdleFeature
 
 BEACON_PORT = 15999
 
 
-class NetcheckFeature(Feature):
+class NetcheckFeature(IdleFeature):
     id = "netcheck"
     title = "Netcheck"
     description = "UDP 通达度：discover / echo / ping"
@@ -47,18 +48,11 @@ class NetcheckFeature(Feature):
             workers = {k: v.get("state", "idle") for k, v in self._workers.items()}
         send_json(handler, {"ok": True, "beacons": beacons, "workers": workers})
 
-    def on_start(self, config):
-        pass
-
     def on_stop(self):
         with self._wlock:
             ids = list(self._workers.keys())
         for wid in ids:
             self._stop_worker(wid)
-
-    def run(self, stop_event: threading.Event):
-        while not stop_event.wait(0.5):
-            pass
 
     def _ensure_running(self):
         if self.status().get("state") != "running":

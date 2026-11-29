@@ -9,7 +9,9 @@ import uuid
 from pathlib import Path
 
 from ..log.dump import dump_rlog, inspect_rlog
-from .base import Feature, json_body, send_json
+from .base import json_body, send_json
+from .idle import IdleFeature
+from .jobs import JobBoard
 
 _MAX_LOGS = 200
 _JOB_COPY_SKIP = ("_preview",)
@@ -40,15 +42,14 @@ def _public_job(job):
     return out
 
 
-class DumpFeature(Feature):
+class DumpFeature(IdleFeature):
     id = "dump"
     title = "Dump"
     description = "把 .rlog 导出为 log.txt / plot.txt / images.mp4"
 
     def __init__(self):
         super().__init__()
-        self._jobs = {}
-        self._jobs_lock = threading.Lock()
+        self._jobs = JobBoard()
 
     def attach(self, shell):
         p = getattr(self, "api_prefix", "/api/dump")
@@ -57,19 +58,10 @@ class DumpFeature(Feature):
         shell.route(p + "/inspect", self._handle_inspect)
         shell.route(p + "/jobs/", self._handle_job, prefix=True)
 
-    def on_start(self, config):
-        pass
-
-    def run(self, stop_event: threading.Event):
-        while not stop_event.wait(0.5):
-            pass
-
     def _apply_event(self, job_id, ev):
         """把 dump 回调写进 job，JPEG 单独存供 preview 接口。"""
-        with self._jobs_lock:
-            job = self._jobs.get(job_id)
-            if not job:
-                return
+
+        def _patch(job):
             job["progress"] = int(ev.get("progress") or 0)
             job["phase"] = ev.get("phase") or job.get("phase") or ""
             for key in (
@@ -93,6 +85,8 @@ class DumpFeature(Feature):
                 if len(logs) > _MAX_LOGS:
                     del logs[:-_MAX_LOGS]
 
+        self._jobs.apply(job_id, _patch)
+
     def _handle_run(self, handler):
         body = json_body(handler)
         path = body.get("path") or body.get("rlog") or ""
@@ -102,32 +96,31 @@ class DumpFeature(Feature):
             send_json(handler, {"ok": False, "error": "path required"}, code=400)
             return
         job_id = uuid.uuid4().hex[:12]
-        with self._jobs_lock:
-            self._jobs[job_id] = {
-                "id": job_id,
-                "state": "running",
-                "path": path,
-                "output": out,
-                "error": "",
-                "result": None,
-                "progress": 0,
-                "phase": "scan",
-                "fps": None,
-                "logs": [],
-                "n_done": 0,
-                "n_total": 0,
-                "n_log": 0,
-                "n_plot": 0,
-                "n_img": 0,
-                "n_img_total": 0,
-                "n_err": 0,
-                "median_dt_ms": None,
-                "fps_series": [],
-                "frame_i": 0,
-                "t_rel": 0.0,
-                "files": {},
-                "preview_seq": 0,
-            }
+        self._jobs.create(job_id, {
+            "id": job_id,
+            "state": "running",
+            "path": path,
+            "output": out,
+            "error": "",
+            "result": None,
+            "progress": 0,
+            "phase": "scan",
+            "fps": None,
+            "logs": [],
+            "n_done": 0,
+            "n_total": 0,
+            "n_log": 0,
+            "n_plot": 0,
+            "n_img": 0,
+            "n_img_total": 0,
+            "n_err": 0,
+            "median_dt_ms": None,
+            "fps_series": [],
+            "frame_i": 0,
+            "t_rel": 0.0,
+            "files": {},
+            "preview_seq": 0,
+        })
 
         def _work():
             try:
@@ -140,8 +133,8 @@ class DumpFeature(Feature):
                     src, out_dir, fps=fps,
                     on_event=lambda ev: self._apply_event(job_id, ev),
                 )
-                with self._jobs_lock:
-                    job = self._jobs[job_id]
+
+                def _done(job):
                     job["state"] = "done"
                     job["result"] = info
                     job["output"] = str(out_dir)
@@ -153,14 +146,18 @@ class DumpFeature(Feature):
                     ):
                         if info.get(key) is not None:
                             job[key] = info[key]
+
+                self._jobs.apply(job_id, _done)
             except Exception as e:
-                with self._jobs_lock:
-                    self._jobs[job_id]["state"] = "error"
-                    self._jobs[job_id]["error"] = str(e)
-                    logs = self._jobs[job_id]["logs"]
+                def _fail(job):
+                    job["state"] = "error"
+                    job["error"] = str(e)
+                    logs = job["logs"]
                     logs.append(f"failed: {e}")
                     if len(logs) > _MAX_LOGS:
                         del logs[:-_MAX_LOGS]
+
+                self._jobs.apply(job_id, _fail)
 
         threading.Thread(target=_work, name=f"dump-{job_id}", daemon=True).start()
         # ensure feature marked running for status UI
@@ -288,9 +285,8 @@ class DumpFeature(Feature):
             handler.send_error(404)
             return
         job_id = parts[-1]
-        with self._jobs_lock:
-            job = self._jobs.get(job_id)
-            public = _public_job(job) if job else None
+        job = self._jobs.get(job_id)
+        public = _public_job(job) if job else None
         if not public:
             send_json(handler, {"error": "unknown job"}, code=404)
             return
@@ -298,9 +294,8 @@ class DumpFeature(Feature):
 
     def _handle_preview(self, handler, job_id):
         """返回最近一帧原始 JPEG。"""
-        with self._jobs_lock:
-            job = self._jobs.get(job_id)
-            jpeg = job.get("_preview") if job else None
+        job = self._jobs.get(job_id)
+        jpeg = job.get("_preview") if job else None
         if not jpeg:
             handler.send_error(404)
             return

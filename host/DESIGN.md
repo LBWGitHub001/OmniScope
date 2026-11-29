@@ -291,7 +291,10 @@ Magic：v1 `0x524C4F47`（仅 JSON），v2 `0x32474C52`（`RLG2`）。v2：`type
 
 ### 4.7b `rdbg.log.dump`
 
+扫描走 `scan_records`（计数与图像时间戳）。视频走 `rdbg.log.dump_video`：`VideoSink` / `FfmpegSink` / `OpenCvSink`，选路 `open_video_sink`。Dump / Export 的任务表是 `JobBoard`；它们和 Netcheck 继承 `IdleFeature`。上传、进度字段仍在 `DumpFeature`。
+
 ```python
+scan_records(path, on_loc=None) -> dict
 dump_rlog(path, out_dir, fps=None, on_event=None) -> dict
 dump_rlog_to_path(rlog_path, output=None, fps=None) -> exit_code
 ```
@@ -352,7 +355,7 @@ load_or_exit(rlog, max_mb=1024)  # 下限 64MiB
 apps.hub_app.run(host="0.0.0.0", port=8080, no_browser=False, open_path="/") -> 0|1
 ```
 
-唯一入口进程。`python -m rdbg watch` / `calibrate` / `replay` 也调用它，打开门户首页。
+唯一入口进程。`python -m rdbg watch` / `calibrate` / `replay` / `swd` 走 `cli._open_hub`，打开门户首页。
 
 ### 4.11 `rdbg.swd.proto`
 

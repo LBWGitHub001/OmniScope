@@ -54,6 +54,18 @@ def _parser():
     return p
 
 
+def _open_hub(args, host="0.0.0.0", open_path="/"):
+    """打开统一门户。旧子命令仍解析、仍忽略多余参数。
+
+    @param args: 已解析的 argparse 结果，需有 ``port`` 与 ``no_browser``。
+    @param host: HTTP 绑定地址。
+    @param open_path: 浏览器打开的路径。
+    @return: ``hub_app.run`` 的退出码。
+    """
+    from .apps.hub_app import run
+    return run(host, args.port, args.no_browser, open_path)
+
+
 def main(argv=None):
     argv = list(sys.argv[1:] if argv is None else argv)
     if not argv:
@@ -64,21 +76,14 @@ def main(argv=None):
     args = _parser().parse_args(argv)
 
     if args.cmd in ("serve", "hub"):
-        from .apps.hub_app import run
-        return run(args.host, args.port, args.no_browser, args.open_path)
+        return _open_hub(args, args.host, args.open_path)
 
-    if args.cmd in ("watch", "debugger", "swd"):
-        from .apps.hub_app import run
-        return run("0.0.0.0", args.port, args.no_browser, "/")
-
-    if args.cmd == "calibrate":
-        from .apps.hub_app import run
-        return run("0.0.0.0", args.port, args.no_browser, "/")
+    if args.cmd in ("watch", "debugger", "calibrate", "swd"):
+        return _open_hub(args)
 
     if args.cmd == "replay":
         print(f"[replay] open home, then Replay, and load: {args.rlog}", file=sys.stderr)
-        from .apps.hub_app import run
-        return run(args.host, args.port, args.no_browser, "/")
+        return _open_hub(args, args.host)
 
     if args.cmd == "dump":
         from .log.dump import dump_rlog_to_path

@@ -1,4 +1,5 @@
 import { useRef } from "react";
+import { fmtBytes } from "./dumpUtils";
 
 export type InspectInfo = {
   ok?: boolean;
@@ -42,13 +43,6 @@ type Props = {
   onRecent: (path: string) => void;
   onEnter: () => void;
 };
-
-function fmtBytes(n: number) {
-  if (!n) return "0 B";
-  if (n < 1024) return `${n} B`;
-  if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`;
-  return `${(n / (1024 * 1024)).toFixed(1)} MB`;
-}
 
 export function DumpImport({
   queue,
@@ -208,7 +202,7 @@ export function DumpImport({
                   ? "存在无法识别的文件"
                   : loading
                     ? "正在读取魔数…"
-                    : `${formats.join(" / ") || "—"} · ${fmtBytes(infos.reduce((s, i) => s + (i.size || 0), 0))}`}
+                    : `${formats.join(" / ") || "—"} · ${fmtBytes(infos.reduce((s, i) => s + (i.size || 0), 0), "0 B")}`}
             </p>
           </article>
           <article className="dump-recog-card">

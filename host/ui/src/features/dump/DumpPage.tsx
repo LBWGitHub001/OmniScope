@@ -3,6 +3,7 @@ import { Chart, Legend, LineController, LineElement, LinearScale, PointElement }
 import { getJson, postJson } from "../../shared/api";
 import { useInstance } from "../../shared/instance";
 import { DumpImport, type InspectInfo, type QueueItem } from "./DumpImport";
+import { fmtBytes, ingestLocalOrUpload } from "./dumpUtils";
 import "./dump.css";
 
 Chart.register(LineController, LineElement, PointElement, LinearScale, Legend);
@@ -56,15 +57,6 @@ function fmtTime(t: number) {
   return h ? `${String(h).padStart(2, "0")}:${body}` : `00:${body}`;
 }
 
-function fmtBytes(n: number) {
-  if (!n) return "";
-  if (n < 1024) return `${n} B`;
-  if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`;
-  return `${(n / (1024 * 1024)).toFixed(1)} MB`;
-}
-
-type FileWithPath = File & { path?: string };
-
 const RECENT_KEY = "rdbg.dump.recent";
 
 function loadRecent(): { path: string; name: string }[] {
@@ -112,11 +104,6 @@ function pathsFromUriList(text: string) {
     }
   }
   return out;
-}
-
-function fileLocalPath(file: FileWithPath) {
-  const p = file.path;
-  return typeof p === "string" && p ? p : "";
 }
 
 function DumpFpsChart({ series, avg }: { series: FpsPt[]; avg: number | null }) {
@@ -339,9 +326,7 @@ export function DumpPage() {
     }
     setErr("");
     for (const f of rlogs) {
-      const local = fileLocalPath(f);
-      if (local) addPaths([local]);
-      else await uploadFile(f);
+      await ingestLocalOrUpload(f, addPaths, uploadFile);
     }
   };
 
@@ -458,9 +443,7 @@ export function DumpPage() {
 
   const ingestFiles = async (files: File[]) => {
     for (const f of files.filter((x) => isRlogPath(x.name))) {
-      const local = fileLocalPath(f);
-      if (local) addPaths([local]);
-      else await uploadFile(f);
+      await ingestLocalOrUpload(f, addPaths, uploadFile);
     }
   };
 

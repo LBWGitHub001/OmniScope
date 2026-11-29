@@ -11,8 +11,10 @@ import time
 import uuid
 from pathlib import Path
 
-from .base import Feature, json_body, send_json
+from .base import json_body, send_json
+from .idle import IdleFeature
 from .ir_to_onnx import ir_to_onnx
+from .jobs import JobBoard
 
 
 def _converter():
@@ -32,27 +34,19 @@ def _converter():
     return "", ""
 
 
-class ExportFeature(Feature):
+class ExportFeature(IdleFeature):
     id = "export"
     title = "Export"
     description = "把 ONNX 或 OpenVINO XML 导出成 TensorRT engine"
 
     def __init__(self):
         super().__init__()
-        self._jobs = {}
-        self._jobs_lock = threading.Lock()
+        self._jobs = JobBoard()
 
     def attach(self, shell):
         p = getattr(self, "api_prefix", "/api/export")
         shell.route(p + "/run", self._handle_run, methods=("POST",))
         shell.route(p + "/jobs/", self._handle_job, prefix=True)
-
-    def on_start(self, config):
-        pass
-
-    def run(self, stop_event: threading.Event):
-        while not stop_event.wait(0.5):
-            pass
 
     def _handle_run(self, handler):
         body = json_body(handler)
@@ -87,16 +81,15 @@ class ExportFeature(Feature):
             return
         job_id = uuid.uuid4().hex[:12]
         started = time.time()
-        with self._jobs_lock:
-            self._jobs[job_id] = {
-                "id": job_id,
-                "state": "running",
-                "path": str(src_path),
-                "output": str(out_path),
-                "error": "",
-                "log": "",
-                "elapsed_s": 0,
-            }
+        self._jobs.create(job_id, {
+            "id": job_id,
+            "state": "running",
+            "path": str(src_path),
+            "output": str(out_path),
+            "error": "",
+            "log": "",
+            "elapsed_s": 0,
+        })
 
         def _work():
             onnx_path = src_path
@@ -105,14 +98,17 @@ class ExportFeature(Feature):
                 if src_path.suffix.lower() == ".xml":
                     tmp = Path(tempfile.mkdtemp(prefix="export-"))
                     onnx_path = tmp / f"{src_path.stem}.onnx"
-                    with self._jobs_lock:
-                        self._jobs[job_id]["log"] = f"正在把 {src_path.name} 转成 ONNX"
+                    self._jobs.update(
+                        job_id, log=f"正在把 {src_path.name} 转成 ONNX"
+                    )
                     ir_to_onnx(src_path, onnx_path)
             except Exception as exc:
-                with self._jobs_lock:
-                    self._jobs[job_id]["state"] = "error"
-                    self._jobs[job_id]["error"] = str(exc)
-                    self._jobs[job_id]["elapsed_s"] = round(time.time() - started, 1)
+                self._jobs.update(
+                    job_id,
+                    state="error",
+                    error=str(exc),
+                    elapsed_s=round(time.time() - started, 1),
+                )
                 return
             if kind == "trtexec":
                 cmd = [exe, f"--onnx={onnx_path}", f"--saveEngine={out_path}"]
@@ -134,22 +130,29 @@ class ExportFeature(Feature):
                 log = []
                 for line in proc.stdout:
                     log.append(line.rstrip("\n"))
-                    with self._jobs_lock:
-                        self._jobs[job_id]["log"] = "\n".join(log[-400:])
-                        self._jobs[job_id]["elapsed_s"] = round(time.time() - started, 1)
+                    self._jobs.update(
+                        job_id,
+                        log="\n".join(log[-400:]),
+                        elapsed_s=round(time.time() - started, 1),
+                    )
                 code = proc.wait()
-                with self._jobs_lock:
-                    self._jobs[job_id]["elapsed_s"] = round(time.time() - started, 1)
-                    if code == 0 and out_path.is_file():
-                        self._jobs[job_id]["state"] = "done"
-                    else:
-                        self._jobs[job_id]["state"] = "error"
-                        self._jobs[job_id]["error"] = f"转换失败，退出码 {code}"
+                elapsed = round(time.time() - started, 1)
+                if code == 0 and out_path.is_file():
+                    self._jobs.update(job_id, elapsed_s=elapsed, state="done")
+                else:
+                    self._jobs.update(
+                        job_id,
+                        elapsed_s=elapsed,
+                        state="error",
+                        error=f"转换失败，退出码 {code}",
+                    )
             except Exception as exc:
-                with self._jobs_lock:
-                    self._jobs[job_id]["state"] = "error"
-                    self._jobs[job_id]["error"] = str(exc)
-                    self._jobs[job_id]["elapsed_s"] = round(time.time() - started, 1)
+                self._jobs.update(
+                    job_id,
+                    state="error",
+                    error=str(exc),
+                    elapsed_s=round(time.time() - started, 1),
+                )
 
         threading.Thread(target=_work, name=f"export-rt-{job_id}", daemon=True).start()
         send_json(handler, {"ok": True, "job_id": job_id})
@@ -160,8 +163,7 @@ class ExportFeature(Feature):
             handler.send_error(404)
             return
         job_id = parts[-1]
-        with self._jobs_lock:
-            job = dict(self._jobs.get(job_id) or {})
+        job = self._jobs.get(job_id) or {}
         if not job:
             send_json(handler, {"error": "unknown job"}, code=404)
             return
