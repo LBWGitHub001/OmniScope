@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-import tempfile
+import errno
+import shutil
 import threading
 import uuid
 from pathlib import Path
@@ -12,6 +13,8 @@ from .base import Feature, json_body, send_json
 
 _MAX_LOGS = 200
 _JOB_COPY_SKIP = ("_preview",)
+_UPLOAD_CHUNK = 1024 * 1024
+_UPLOAD_SPARE = 64 * 1024 * 1024
 
 
 def _parse_fps(body):
@@ -166,20 +169,96 @@ class DumpFeature(Feature):
         send_json(handler, {"ok": True, "job_id": job_id})
 
     def _handle_upload(self, handler):
-        """把拖入的 .rlog 落到临时目录，返回本机路径供 dump 使用。"""
+        """把拖入的 .rlog 流式写到 logs/.dump-upload，避免撑爆 /tmp。
+
+        浏览器 File 没有本机路径，小文件才复制；空间不够时返回 507，
+        并读完 POST 体以免 keep-alive 错位。Hub 不再因 ENOSPC 崩溃。
+
+        @param handler: HTTP 请求。
+        """
         qname = (handler.query.get("name") or ["upload.rlog"])[0]
         name = Path(str(qname)).name or "upload.rlog"
         if not name.lower().endswith(".rlog"):
             name += ".rlog"
-        raw = getattr(handler, "body", b"") or b""
-        if not raw:
+        n = int(getattr(handler, "body_length", 0) or 0)
+        buffered = getattr(handler, "body", b"") or b""
+        if n <= 0:
+            n = len(buffered)
+        if n <= 0:
             send_json(handler, {"ok": False, "error": "empty upload"}, code=400)
             return
-        dest_dir = Path(tempfile.gettempdir()) / "omniscope-dump-upload"
-        dest_dir.mkdir(parents=True, exist_ok=True)
+        dest_dir = Path.cwd() / "logs" / ".dump-upload"
+        try:
+            dest_dir.mkdir(parents=True, exist_ok=True)
+            free = shutil.disk_usage(dest_dir).free
+        except OSError as e:
+            self._discard_body(handler, n, buffered)
+            send_json(handler, {"ok": False, "error": str(e)}, code=500)
+            return
+        nospace = "磁盘空间不足：请填写本机 .rlog 绝对路径导入，不要再复制一份"
+        if free < n + _UPLOAD_SPARE:
+            self._discard_body(handler, n, buffered)
+            send_json(handler, {"ok": False, "error": nospace}, code=507)
+            return
         dest = dest_dir / f"{uuid.uuid4().hex[:8]}_{name}"
-        dest.write_bytes(raw)
+        try:
+            self._write_upload(handler, dest, n, buffered)
+        except OSError as e:
+            try:
+                dest.unlink()
+            except OSError:
+                pass
+            if e.errno == errno.ENOSPC:
+                send_json(handler, {"ok": False, "error": nospace}, code=507)
+                return
+            send_json(handler, {"ok": False, "error": str(e)}, code=500)
+            return
         send_json(handler, {"ok": True, "path": str(dest)})
+
+    def _discard_body(self, handler, n, buffered):
+        """拒绝落盘时仍从 rfile 抽干剩余 POST，避免连接错位。
+
+        @param handler: HTTP 请求。
+        @param n: Content-Length。
+        @param buffered: 已在内存里的体；非空则无需再读。
+        """
+        if buffered or n <= 0:
+            return
+        left = n
+        while left > 0:
+            chunk = handler.rfile.read(min(_UPLOAD_CHUNK, left))
+            if not chunk:
+                break
+            left -= len(chunk)
+
+    def _write_upload(self, handler, dest, n, buffered):
+        """把已缓冲或仍在 rfile 里的上传体写到 dest。
+
+        写到一半失败时抽干剩余字节再抛出，避免套接字残留。
+
+        @param handler: HTTP 请求。
+        @param dest: 目标路径。
+        @param n: 声明长度。
+        @param buffered: 小 POST 已读入的字节。
+        @throws OSError: 磁盘满或上传截断。
+        """
+        if buffered:
+            dest.write_bytes(buffered)
+            return
+        copied = 0
+        try:
+            with dest.open("wb") as fp:
+                while copied < n:
+                    chunk = handler.rfile.read(min(_UPLOAD_CHUNK, n - copied))
+                    if not chunk:
+                        break
+                    fp.write(chunk)
+                    copied += len(chunk)
+        except OSError:
+            self._discard_body(handler, n - copied, b"")
+            raise
+        if copied != n:
+            raise OSError(errno.EIO, f"short upload {copied}/{n}")
 
     def _handle_inspect(self, handler):
         """扫描 rlog 结构供导入阶段识别卡使用，不读 JPEG。"""

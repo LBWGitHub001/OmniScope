@@ -304,12 +304,23 @@ export function DumpPage() {
   };
 
   const uploadFile = async (file: File) => {
+    const maxCopy = 32 * 1024 * 1024;
+    if (file.size > maxCopy) {
+      throw new Error(
+        `${file.name} 约 ${(file.size / 1024 / 1024).toFixed(0)} MB。浏览器拖入会再复制一份，容易把磁盘写满。请把本机绝对路径填进输入框，例如 /home/you/logs/run.rlog`
+      );
+    }
     const r = await fetch(`${base}/upload?name=${encodeURIComponent(file.name)}`, {
       method: "POST",
       headers: { "Content-Type": "application/octet-stream" },
       body: file,
     });
-    const j = (await r.json()) as { ok?: boolean; path?: string; error?: string };
+    let j: { ok?: boolean; path?: string; error?: string } = {};
+    try {
+      j = (await r.json()) as { ok?: boolean; path?: string; error?: string };
+    } catch {
+      throw new Error(r.ok ? "upload failed" : `${r.status} 上传失败`);
+    }
     if (!j.ok || !j.path) throw new Error(j.error || "upload failed");
     addPaths([j.path]);
   };

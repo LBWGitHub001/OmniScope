@@ -8,6 +8,9 @@ from urllib.parse import parse_qs, urlparse
 from .httputil import ThreadingHTTPServer, serve_page, try_serve_static
 from .sse import SSEQueue, write_sse
 
+# JSON API 足够；更大的 POST（dump 上传）留给 handler 从 rfile 流式读。
+_MAX_BUFFERED_POST = 8 * 1024 * 1024
+
 
 class Shell:
     def __init__(self, name="rdbg"):
@@ -95,9 +98,12 @@ class Shell:
                 self.route_path = path
                 self.query = parse_qs(parsed.query)
                 self.body = b""
+                self.body_length = 0
                 if method == "POST":
                     n = int(self.headers.get("Content-Length") or 0)
-                    self.body = self.rfile.read(n) if n > 0 else b""
+                    self.body_length = n
+                    if 0 < n <= _MAX_BUFFERED_POST:
+                        self.body = self.rfile.read(n)
 
                 if method == "GET":
                     html = shell._pages.get(path)
@@ -115,6 +121,14 @@ class Shell:
                         fn(self)
                         return
 
+                if method == "POST" and not self.body and self.body_length:
+                    left = self.body_length
+                    while left > 0:
+                        chunk = self.rfile.read(min(1024 * 1024, left))
+                        if not chunk:
+                            break
+                        left -= len(chunk)
+
                 if method == "GET" and try_serve_static(self, self.path):
                     return
                 self.send_error(404)
@@ -127,3 +141,5 @@ class Shell:
                 self.end_headers()
 
         return Handler
+
+      

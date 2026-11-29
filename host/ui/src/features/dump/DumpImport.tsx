@@ -115,7 +115,7 @@ export function DumpImport({
         >
           <div className="dump-dropzone-icon" aria-hidden>↑</div>
           <strong>拖拽 RLOG 文件到这里</strong>
-          <span>支持 .rlog 格式，支持点击选择文件</span>
+          <span>小文件可拖入；大 .rlog 请填下方绝对路径，不要再复制一份</span>
           <em>DROP FILE HERE</em>
           <input
             className="dump-dropzone-file"
