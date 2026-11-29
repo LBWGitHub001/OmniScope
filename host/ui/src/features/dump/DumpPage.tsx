@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { Chart, Legend, LineController, LineElement, LinearScale, PointElement } from "chart.js";
 import { getJson, postJson } from "../../shared/api";
 import { useInstance } from "../../shared/instance";
+import { DumpImport, type InspectInfo, type QueueItem } from "./DumpImport";
 import "./dump.css";
 
 Chart.register(LineController, LineElement, PointElement, LinearScale, Legend);
@@ -62,15 +63,26 @@ function fmtBytes(n: number) {
   return `${(n / (1024 * 1024)).toFixed(1)} MB`;
 }
 
-type QueueItem = {
-  id: string;
-  path: string;
-  name: string;
-  status: "queued" | "running" | "done" | "error";
-  error?: string;
-};
-
 type FileWithPath = File & { path?: string };
+
+const RECENT_KEY = "rdbg.dump.recent";
+
+function loadRecent(): { path: string; name: string }[] {
+  try {
+    const raw = localStorage.getItem(RECENT_KEY);
+    const arr = raw ? JSON.parse(raw) : [];
+    return Array.isArray(arr) ? arr.slice(0, 8) : [];
+  } catch {
+    return [];
+  }
+}
+
+function pushRecent(path: string) {
+  const name = path.split(/[/\\]/).pop() || path;
+  const next = [{ path, name }, ...loadRecent().filter((r) => r.path !== path)].slice(0, 8);
+  localStorage.setItem(RECENT_KEY, JSON.stringify(next));
+  return next;
+}
 
 function newItem(path: string): QueueItem {
   const trimmed = path.trim();
@@ -195,12 +207,13 @@ export function DumpPage() {
   const { base } = useInstance();
   const [path, setPath] = useState("");
   const [output, setOutput] = useState("");
+  const [stage, setStage] = useState<"import" | "workbench">("import");
   const [queue, setQueue] = useState<QueueItem[]>([]);
+  const [recent, setRecent] = useState(loadRecent);
   const [job, setJob] = useState<Job | null>(null);
   const [err, setErr] = useState("");
   const [previewUrl, setPreviewUrl] = useState("");
   const [dragOver, setDragOver] = useState(false);
-  const dragFrom = useRef<number | null>(null);
   const batchRef = useRef({ active: false });
   const [batching, setBatching] = useState(false);
   const queueRef = useRef<QueueItem[]>([]);
@@ -247,6 +260,32 @@ export function DumpPage() {
     },
     [previewUrl]
   );
+
+  const inspectPath = async (itemPath: string) => {
+    try {
+      const info = await getJson<InspectInfo>(`${base}/inspect?path=${encodeURIComponent(itemPath)}`);
+      queueRef.current = queueRef.current.map((q) =>
+        q.path === itemPath
+          ? info.ok === false
+            ? { ...q, inspectError: info.error || "inspect failed" }
+            : { ...q, inspect: info, inspectError: undefined }
+          : q
+      );
+      setQueue([...queueRef.current]);
+    } catch (e) {
+      queueRef.current = queueRef.current.map((q) =>
+        q.path === itemPath ? { ...q, inspectError: String(e) } : q
+      );
+      setQueue([...queueRef.current]);
+    }
+  };
+
+  useEffect(() => {
+    for (const item of queue) {
+      if (item.inspect || item.inspectError) continue;
+      void inspectPath(item.path);
+    }
+  }, [queue.map((q) => q.path).join("|"), base]);
 
   const addPaths = (paths: string[]) => {
     const uniq = paths.map((p) => p.trim()).filter((p) => p && isRlogPath(p));
@@ -346,6 +385,7 @@ export function DumpPage() {
         q.id === running.id ? { ...q, status: nextStatus, error: job.error } : q
       );
       setQueue(queueRef.current);
+      if (nextStatus === "done") setRecent(pushRecent(running.path));
     }
     const t = window.setTimeout(() => {
       void startNext();
@@ -399,36 +439,74 @@ export function DumpPage() {
   const fillClass =
     job?.state === "error" ? " err" : job?.state === "done" ? " ok" : "";
 
+  const ingestFiles = async (files: File[]) => {
+    for (const f of files.filter((x) => isRlogPath(x.name))) {
+      const local = fileLocalPath(f);
+      if (local) addPaths([local]);
+      else await uploadFile(f);
+    }
+  };
+
+  const removeItem = (id: string) => {
+    queueRef.current = queueRef.current.filter((q) => q.id !== id);
+    setQueue(queueRef.current);
+  };
+
+  if (stage === "import") {
+    return (
+      <DumpImport
+        queue={queue}
+        path={path}
+        setPath={setPath}
+        dragOver={dragOver}
+        setDragOver={setDragOver}
+        err={err}
+        recent={recent}
+        onAddPath={addPathInput}
+        onDrop={async (dt) => {
+          try {
+            await ingestDrop(dt);
+          } catch (ex) {
+            setErr(String(ex));
+          }
+        }}
+        onFiles={async (files) => {
+          try {
+            await ingestFiles(files);
+          } catch (ex) {
+            setErr(String(ex));
+          }
+        }}
+        onMove={moveItem}
+        onRemove={removeItem}
+        onRecent={(p) => addPaths([p])}
+        onEnter={() => {
+          if (queue.some((q) => q.inspectError) || !queue.length) {
+            setErr("请先导入可识别的 .rlog");
+            return;
+          }
+          setErr("");
+          setStage("workbench");
+        }}
+      />
+    );
+  }
+
   return (
     <div className="feature-page">
       <div className="feature-toolbar">
         <strong>Dump</strong>
+        <span className="dump-stage-tag">导出</span>
+        <button type="button" className="ghost" onClick={() => setStage("import")} disabled={batching}>
+          返回导入
+        </button>
       </div>
       <div className="feature-body fill dump-dash">
-        <section
-          className={`dump-card${dragOver ? " dump-drop-on" : ""}`}
-          onDragOver={(e) => {
-            if (e.dataTransfer.types.includes("Files") || e.dataTransfer.types.includes("text/uri-list")) {
-              e.preventDefault();
-              setDragOver(true);
-            }
-          }}
-          onDragLeave={() => setDragOver(false)}
-          onDrop={async (e) => {
-            if (e.dataTransfer.getData("text/plain").startsWith("idx:")) return;
-            e.preventDefault();
-            setDragOver(false);
-            try {
-              await ingestDrop(e.dataTransfer);
-            } catch (ex) {
-              setErr(String(ex));
-            }
-          }}
-        >
+        <section className="dump-card">
           <div className="dump-task-head">
             <div>
               <h3>导出任务</h3>
-              <p className="dump-card-sub">拖入多个 .rlog，或填写路径后添加；队列可拖动排序</p>
+              <p className="dump-card-sub">按队列顺序写出 log.txt / plot.txt / images.mp4</p>
             </div>
             <span className="dump-fps-badge mono">
               FPS
@@ -436,82 +514,26 @@ export function DumpPage() {
             </span>
           </div>
           <div className="form-row">
-            <label>.rlog</label>
-            <input
-              value={path}
-              onChange={(e) => setPath(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === "Enter") {
-                  e.preventDefault();
-                  addPathInput();
-                }
-              }}
-              placeholder="拖入文件，或输入路径后回车"
-            />
-            <button type="button" className="ghost" onClick={addPathInput} disabled={!path.trim()}>
-              添加
-            </button>
-          </div>
-          <div className="form-row">
             <label>输出目录</label>
             <input value={output} onChange={(e) => setOutput(e.target.value)} placeholder="默认各文件旁 <stem>_dump" />
             <button
               type="button"
               onClick={run}
-              disabled={batching || job?.state === "running"}
+              disabled={batching || job?.state === "running" || !queue.some((q) => q.status === "queued")}
             >
-              {queue.length > 1 ? `批量导出 (${queue.filter((q) => q.status === "queued").length || queue.length})` : "开始导出"}
+              {queue.length > 1 ? `批量导出 (${queue.filter((q) => q.status === "queued").length})` : "开始导出"}
             </button>
           </div>
-          {queue.length > 0 && (
-            <ul className="dump-queue">
-              {queue.map((item, i) => (
-                <li
-                  key={item.id}
-                  className={`dump-queue-item ${item.status}${dragFrom.current === i ? " dragging" : ""}`}
-                  draggable={item.status !== "running"}
-                  onDragStart={(e) => {
-                    dragFrom.current = i;
-                    e.dataTransfer.setData("text/plain", `idx:${i}`);
-                    e.dataTransfer.effectAllowed = "move";
-                  }}
-                  onDragOver={(e) => {
-                    e.preventDefault();
-                    e.dataTransfer.dropEffect = "move";
-                  }}
-                  onDrop={(e) => {
-                    e.preventDefault();
-                    e.stopPropagation();
-                    const raw = e.dataTransfer.getData("text/plain");
-                    const from = raw.startsWith("idx:") ? Number(raw.slice(4)) : Number(raw);
-                    if (Number.isFinite(from)) moveItem(from, i);
-                    dragFrom.current = null;
-                  }}
-                  onDragEnd={() => {
-                    dragFrom.current = null;
-                  }}
-                >
-                  <span className="dump-queue-handle" title="拖动排序">⋮⋮</span>
-                  <span className="dump-queue-name mono" title={item.path}>{item.name}</span>
-                  <span className={`dump-queue-st ${item.status}`}>
-                    {item.status === "queued" ? "排队" : item.status === "running" ? "导出中" : item.status === "done" ? "完成" : "失败"}
-                  </span>
-                  {item.status === "queued" && (
-                    <button
-                      type="button"
-                      className="ghost dump-queue-rm"
-                      onClick={() => {
-                        queueRef.current = queueRef.current.filter((q) => q.id !== item.id);
-                        setQueue(queueRef.current);
-                      }}
-                    >
-                      移除
-                    </button>
-                  )}
-                </li>
-              ))}
-            </ul>
-          )}
+          <ul className="dump-queue dump-queue-compact">
+            {queue.map((item) => (
+              <li key={item.id} className={`dump-queue-item ${item.status}`}>
+                <span className="dump-queue-name mono" title={item.path}>{item.name}</span>
+                <span className={`dump-queue-st ${item.status}`}>
+                  {item.status === "queued" ? "排队" : item.status === "running" ? "导出中" : item.status === "done" ? "完成" : "失败"}
+                </span>
+              </li>
+            ))}
+          </ul>
           {err && <p className="err-text">{err}</p>}
           {job?.error ? <p className="err-text">{job.error}</p> : null}
           <div className="dump-progress" role="progressbar" aria-valuenow={barPct} aria-valuemin={0} aria-valuemax={100}>
