@@ -320,8 +320,14 @@ export function DumpPage() {
       addPaths(fromList);
       return;
     }
-    const files = [...(dt.files || [])].filter((f) => isRlogPath(f.name));
-    for (const f of files) {
+    const files = [...(dt.files || [])];
+    const rlogs = files.filter((f) => isRlogPath(f.name));
+    if (!rlogs.length) {
+      setErr(files.length ? "请拖入 .rlog 文件" : "没有检测到可导入的文件");
+      return;
+    }
+    setErr("");
+    for (const f of rlogs) {
       const local = fileLocalPath(f);
       if (local) addPaths([local]);
       else await uploadFile(f);

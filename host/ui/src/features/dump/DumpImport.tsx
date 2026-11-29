@@ -66,7 +66,6 @@ export function DumpImport({
   onRecent,
   onEnter,
 }: Props) {
-  const fileRef = useRef<HTMLInputElement | null>(null);
   const dragFrom = useRef<number | null>(null);
 
   const infos = queue.map((q) => q.inspect).filter(Boolean) as InspectInfo[];
@@ -84,7 +83,22 @@ export function DumpImport({
         <strong>Dump</strong>
         <span className="dump-stage-tag">导入</span>
       </div>
-      <div className="feature-body fill dump-import">
+      <div
+        className="feature-body fill dump-import"
+        onDragOver={(e) => {
+          if ((e.target as HTMLElement).classList?.contains("dump-dropzone-file")) return;
+          e.preventDefault();
+          e.dataTransfer.dropEffect = "copy";
+        }}
+        onDrop={async (e) => {
+          if ((e.target as HTMLElement).classList?.contains("dump-dropzone-file")) return;
+          e.preventDefault();
+          setDragOver(false);
+          const text = e.dataTransfer.getData("text/plain") || "";
+          if (text.startsWith("idx:")) return;
+          await onDrop(e.dataTransfer);
+        }}
+      >
         <header className="dump-import-hero">
           <h1>Data Import</h1>
           <p>导入你的 RLOG 数据，开始转换工作流</p>
@@ -92,20 +106,11 @@ export function DumpImport({
 
         <div
           className={`dump-dropzone${dragOver ? " on" : ""}`}
-          onClick={() => fileRef.current?.click()}
-          onDragOver={(e) => {
-            if (e.dataTransfer.types.includes("Files") || e.dataTransfer.types.includes("text/uri-list")) {
-              e.preventDefault();
-              setDragOver(true);
-            }
-          }}
-          onDragLeave={() => setDragOver(false)}
-          onDrop={async (e) => {
-            if (e.dataTransfer.getData("text/plain").startsWith("idx:")) return;
-            e.preventDefault();
-            e.stopPropagation();
+          onDragEnter={() => setDragOver(true)}
+          onDragLeave={(e) => {
+            const next = e.relatedTarget as Node | null;
+            if (next && e.currentTarget.contains(next)) return;
             setDragOver(false);
-            await onDrop(e.dataTransfer);
           }}
         >
           <div className="dump-dropzone-icon" aria-hidden>↑</div>
@@ -113,11 +118,13 @@ export function DumpImport({
           <span>支持 .rlog 格式，支持点击选择文件</span>
           <em>DROP FILE HERE</em>
           <input
-            ref={fileRef}
+            className="dump-dropzone-file"
             type="file"
-            accept=".rlog"
+            accept=".rlog,.RLOG"
             multiple
-            hidden
+            onDragEnter={() => setDragOver(true)}
+            onDragLeave={() => setDragOver(false)}
+            onDrop={() => setDragOver(false)}
             onChange={async (e) => {
               const list = [...(e.target.files || [])];
               e.target.value = "";
