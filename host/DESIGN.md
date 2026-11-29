@@ -281,7 +281,7 @@ dump_rlog(path, out_dir, fps=None, on_event=None) -> dict
 dump_rlog_to_path(rlog_path, output=None, fps=None) -> exit_code
 ```
 
-输出目录内：`log.txt`、`plot.txt`（行格式 `[t][LOG|PLOT]-----...`），以及按时间序合成的 `images.mp4`（需 OpenCV）。相对时间相对文件首条 `ts`。`fps=None` 时用图像时间戳中位间隔估帧率（失败回落 30）。`on_event` 收到 `phase` / `progress` / `log` 以及计数、`fps_series`、`files`、节流后的当前帧 `jpeg`。
+输出目录内：`log.txt`、`plot.txt`（行格式 `[t][LOG|PLOT]-----...`），以及按时间序合成的 `images.mp4`。有 `imageio-ffmpeg`（`.venv` 自带 ffmpeg 二进制）时走 libx264 管线；否则线程池 `cv2.imdecode` + OpenCV `mp4v`。相对时间相对文件首条 `ts`。`fps=None` 时用图像时间戳中位间隔估帧率（失败回落 30）。`on_event` 收到 `phase` / `progress` / `log` 以及计数、`fps_series`、`files`、节流后的当前帧 `jpeg`。
 
 ### 4.8 `rdbg.log.session`
 
@@ -366,4 +366,4 @@ apps.hub_app.run(host="0.0.0.0", port=8080, no_browser=False, open_path="/") -> 
 
 - `.rlog` RLG2 布局、UDP `0xFE` 分片图像（及旧 `0xFF`）：车上 `RemoteLogger` 与 host `net/`+`log/` 必须一起改。控制平面（beacon / 队列 / 转发 / `img_subscribe`）见 `PROTOCOL.md`。
 - Hub SSE 事件形状（§6）与 Feature id（`watch` / `calibrate` / `replay` / `dump` / `netcheck`）。
-- 标准库 only，不要为 host Hub 加 pip 依赖（dump 视频的 OpenCV 在 `requirements.txt` / `.venv`）。
+- 标准库 only，不要为 host Hub 加 pip 依赖（dump 视频的 OpenCV / `imageio-ffmpeg` 在 `requirements.txt` / `.venv`；无 ffmpeg 时回落 OpenCV）。

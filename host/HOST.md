@@ -2,7 +2,7 @@
 
 调试 PC 上的统一门户：一个进程挂载 Watch / Calibrate / Replay / Dump / Netcheck。  
 Unix 入口经 `_env.sh` 自动使用 `host/.venv`（离线无 venv 则回退系统 Python）。  
-dump 导出视频依赖 `opencv-python-headless`（`requirements.txt`）。
+dump 导出视频优先 `imageio-ffmpeg`（venv 内 ffmpeg），否则 `opencv-python-headless`（均在 `requirements.txt`）。
 
 **内部构造与扩展** 见 [`DESIGN.md`](DESIGN.md)。协议见 [`PROTOCOL.md`](PROTOCOL.md)。车上见 [`../REMOTE_LOGGER.md`](../REMOTE_LOGGER.md)。
 
