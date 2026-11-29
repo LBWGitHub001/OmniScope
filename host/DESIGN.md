@@ -201,9 +201,22 @@ write_sse(handler, q, on_connect=None)  # 阻塞直到客户端断开
 | `download_vendor()` | 把 Chart/Hammer/zoom 拉到 vendor |
 | `open_browser(url)` | Chrome/Chromium/Edge `--app=` 且隔离 stdio；否则 `webbrowser.open` |
 
-### 4.5 `rdbg.net.control` / `peer`
+### 4.5 `rdbg.net` 协议对象
 
-消息格式见 [`PROTOCOL.md`](PROTOCOL.md)。UDP 套接字只用 `rdbg.net.socket.UdpSocket`（`SO_REUSEADDR`，可选广播和 `SO_REUSEPORT`），`Discovery`、`RobotClient`、Netcheck 不再各自创建套接字。
+线上字节见 [`PROTOCOL.md`](PROTOCOL.md)。这些对象只解析或打包，不保存车队、不组片、不写 HTTP。
+
+| 模块 | 职责 |
+|---|---|
+| `socket.UdpSocket` | bind / 收发 / 关闭 |
+| `beacon.Beacon.from_json` | 发现 JSON：`name`、`ip`、`control`（缺省 15000）、`app`（缺省 `normal`） |
+| `image.ImageFrag` / `LegacyImage` | `0xFE` 分片头与旧 `0xFF` 整包 |
+| `nchk.NchkPacket` | 魔数 `NCHK`，头 `<4sIQ` |
+
+`Discovery` 仍管 3 秒过期和 `on_beacon`。`who` 仍由 `Discovery.probe` 发送。Netcheck 的 echo / ping 循环仍在 CLI 与 Feature 里。
+
+### 4.5b `rdbg.net.control` / `peer`
+
+UDP 套接字只用 `UdpSocket`。发现 JSON 用 `Beacon.from_json`。
 
 ```python
 Discovery(port=15999, host_id="")
@@ -256,7 +269,7 @@ rx.active_sender / rx.active_port / rx.running
 
 图像默认 `0xFE` 分片（见 `PROTOCOL.md`）；host 收齐后发 `image`。兼容旧整包 `0xFF`。含 `"img_streams"` 的 JSON 目录单独发出。含 `"hb"` 的心跳丢弃。无包超过 `timeout_ms` 发 `status.connected=false`。
 
-常量：`IMG_FRAG_MARKER=0xFE`，`IMG_MARKER=0xFF`，`MAX_UDP=65536`。
+图像头在 `rdbg.net.image`（`ImageFrag` / `LegacyImage`）。`UdpBackend` 的 `_FragAssembler` 只负责收齐和超时。常量：`IMG_FRAG_MARKER=0xFE`，`IMG_MARKER=0xFF`，`MAX_UDP=65536`。
 
 ### 4.7 `rdbg.log.rlog`
 

@@ -5,6 +5,7 @@ import socket
 import threading
 import time
 
+from .beacon import Beacon
 from .socket import UdpSocket
 
 DISCOVER_PORT = 15999
@@ -87,17 +88,12 @@ class Discovery:
                 msg = json.loads(data.decode())
             except Exception:
                 continue
-            if not isinstance(msg, dict) or msg.get("type") != "beacon":
+            beacon = Beacon.from_json(msg)
+            if beacon is None or not beacon.name or not beacon.ip:
                 continue
-            name = (msg.get("name") or "").strip()
-            ip = (msg.get("ip") or "").strip()
-            if not name or not ip:
-                continue
-            control = int(msg.get("control") or 15000)
-            app = normalize_app(msg.get("app"))
             cb = self.on_beacon
             if cb:
-                cb(name, ip, control, addr, app)
+                cb(beacon.name, beacon.ip, beacon.control, addr, normalize_app(beacon.app))
 
 
 class RobotClient:

@@ -8,40 +8,11 @@ import sys
 import threading
 import time
 
-IMG_MARKER = 0xFF
-IMG_FRAG_MARKER = 0xFE
+from .image import IMG_FRAG_MARKER, IMG_MARKER, ImageFrag, LegacyImage
+
 MAX_UDP = 65536
 FRAG_TIMEOUT_S = 0.5
 FRAG_MAX_FRAMES = 32
-
-
-def _parse_from_legacy_image(data):
-    if len(data) < 17:
-        return ""
-    meta_len = struct.unpack_from("<I", data, 9)[0]
-    meta_off = 13
-    if len(data) < meta_off + meta_len:
-        return ""
-    try:
-        meta = json.loads(data[meta_off:meta_off + meta_len].decode("utf-8"))
-    except Exception:
-        return ""
-    if isinstance(meta, dict):
-        frm = meta.get("_from")
-        return frm if isinstance(frm, str) else ""
-    return ""
-
-
-def _parse_from_frag(data):
-    if len(data) < 16:
-        return ""
-    from_len = data[15]
-    if len(data) < 16 + from_len:
-        return ""
-    try:
-        return data[16:16 + from_len].decode("utf-8")
-    except Exception:
-        return ""
 
 
 def packet_sender(data):
@@ -50,9 +21,9 @@ def packet_sender(data):
         return ""
     try:
         if data[0] == IMG_FRAG_MARKER:
-            return _parse_from_frag(data)
+            return ImageFrag.sender(data)
         if data[0] == IMG_MARKER:
-            return _parse_from_legacy_image(data)
+            return LegacyImage.sender(data)
         j = json.loads(data.decode("utf-8"))
         if isinstance(j, dict):
             frm = j.get("_from")
@@ -71,16 +42,15 @@ class _FragAssembler:
         self._frames = {}
 
     def push(self, data):
-        if len(data) < 16:
+        hdr = ImageFrag.header(data)
+        if hdr is None:
             return None
-        ts = struct.unpack_from("<Q", data, 1)[0]
-        frame_seq, frag_idx, frag_cnt = struct.unpack_from("<HHH", data, 9)
-        from_len = data[15]
-        off = 16
-        if from_len == 0 or len(data) < off + from_len:
-            return None
-        sender = data[off:off + from_len].decode("utf-8", errors="replace")
-        off += from_len
+        ts = hdr["ts"]
+        frame_seq = hdr["frame_seq"]
+        frag_idx = hdr["frag_idx"]
+        frag_cnt = hdr["frag_cnt"]
+        sender = hdr["sender"]
+        rest = hdr["rest"]
         if frag_cnt == 0 or frag_idx >= frag_cnt:
             return None
 
@@ -110,24 +80,22 @@ class _FragAssembler:
                 return None
 
             if frag_idx == 0:
-                if len(data) < off + 2:
+                if len(rest) < 2:
                     return None
-                meta_len = struct.unpack_from("<H", data, off)[0]
-                off += 2
-                if len(data) < off + meta_len + 4:
+                meta_len = struct.unpack_from("<H", rest, 0)[0]
+                if len(rest) < 2 + meta_len + 4:
                     return None
-                meta_raw = data[off:off + meta_len]
-                off += meta_len
-                jpg_total = struct.unpack_from("<I", data, off)[0]
-                off += 4
+                meta_raw = rest[2:2 + meta_len]
+                jpg_total = struct.unpack_from("<I", rest, 2 + meta_len)[0]
                 try:
                     st["meta"] = json.loads(meta_raw.decode("utf-8"))
                 except Exception:
                     st["meta"] = meta_raw.decode("utf-8", errors="replace")
                 st["jpg_total"] = jpg_total
                 st["ts"] = ts
-
-            chunk = data[off:]
+                chunk = rest[2 + meta_len + 4:]
+            else:
+                chunk = rest
             st["parts"][frag_idx] = chunk
             st["t"] = now
 

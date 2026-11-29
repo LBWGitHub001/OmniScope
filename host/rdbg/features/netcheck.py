@@ -4,16 +4,15 @@ from __future__ import annotations
 
 import json
 import socket
-import struct
 import threading
 import time
 import uuid
 
+from ..net.beacon import Beacon
+from ..net.nchk import NchkPacket
 from ..net.socket import UdpSocket
 from .base import Feature, json_body, send_json
 
-MAGIC = b"NCHK"
-HDR = struct.Struct("<4sIQ")
 BEACON_PORT = 15999
 
 
@@ -110,11 +109,12 @@ class NetcheckFeature(Feature):
                     msg = json.loads(data.decode())
                 except Exception:
                     continue
-                if not isinstance(msg, dict) or msg.get("type") != "beacon":
+                beacon = Beacon.from_json(msg)
+                if beacon is None:
                     continue
-                name = (msg.get("name") or "").strip()
-                ip = (msg.get("ip") or addr[0] or "").strip()
-                control = int(msg.get("control") or 15000)
+                name = beacon.name
+                ip = (beacon.ip or addr[0] or "").strip()
+                control = beacon.control
                 key = name or ip
                 entry = {
                     "name": name or "?",
@@ -175,7 +175,7 @@ class NetcheckFeature(Feature):
                     continue
                 except OSError:
                     break
-                if len(data) < HDR.size or data[:4] != MAGIC:
+                if NchkPacket.unpack(data) is None:
                     continue
                 sock.sendto(data, addr)
                 stats["replies"] += 1
@@ -216,7 +216,7 @@ class NetcheckFeature(Feature):
         body = json_body(handler)
         host = body.get("host") or ""
         port = int(body.get("port") or 15050)
-        size = max(int(body.get("size") or 1200), HDR.size)
+        size = max(int(body.get("size") or 1200), NchkPacket.SIZE)
         count = int(body.get("count") or 50)
         interval = float(body.get("interval") or 0.05)
         timeout = float(body.get("timeout") or 0.5)
@@ -231,7 +231,7 @@ class NetcheckFeature(Feature):
             }
 
         def _work():
-            payload = b"\x00" * (size - HDR.size)
+            payload = b"\x00" * (size - NchkPacket.SIZE)
             sock = UdpSocket()
             sock.settimeout(timeout)
             try:
@@ -247,7 +247,7 @@ class NetcheckFeature(Feature):
             for seq in range(count):
                 if self._workers[job_id]["stop"].is_set():
                     break
-                pkt = HDR.pack(MAGIC, seq, time.time_ns()) + payload
+                pkt = NchkPacket.pack(seq, time.time_ns(), payload)
                 t_send = time.monotonic()
                 try:
                     sock.send(pkt)
@@ -267,9 +267,10 @@ class NetcheckFeature(Feature):
                         data = sock.recv(65535)
                     except (socket.timeout, OSError):
                         break
-                    if len(data) < HDR.size or data[:4] != MAGIC:
+                    parsed = NchkPacket.unpack(data)
+                    if parsed is None:
                         continue
-                    _m, rseq, _t = HDR.unpack_from(data)
+                    rseq = parsed[0]
                     if rseq != seq:
                         continue
                     rtts.append((time.monotonic() - t_send) * 1000.0)

@@ -22,14 +22,13 @@ import argparse
 import json
 import os
 import socket
-import struct
 import sys
 import time
 
+from rdbg.net.beacon import Beacon
+from rdbg.net.nchk import NchkPacket
 from rdbg.net.socket import UdpSocket
 
-MAGIC = b"NCHK"
-HDR = struct.Struct("<4sIQ")  # magic, seq, t_ns
 BEACON_PORT = 15999
 
 
@@ -49,7 +48,7 @@ def cmd_echo(args):
                 data, addr = sock.recvfrom(65535)
             except socket.timeout:
                 continue
-            if len(data) < HDR.size or data[:4] != MAGIC:
+            if NchkPacket.unpack(data) is None:
                 continue
             sock.sendto(data, addr)
             n += 1
@@ -65,8 +64,8 @@ def cmd_echo(args):
 
 def cmd_ping(args):
     target = (args.host, args.port)
-    size = max(args.size, HDR.size)
-    payload = b"\x00" * (size - HDR.size)
+    size = max(args.size, NchkPacket.SIZE)
+    payload = b"\x00" * (size - NchkPacket.SIZE)
     sock = UdpSocket()
     sock.settimeout(args.timeout)
     # connect so ICMP unreachable surfaces on some systems
@@ -86,7 +85,7 @@ def cmd_ping(args):
     t0 = time.monotonic()
 
     for seq in range(args.count):
-        pkt = HDR.pack(MAGIC, seq, _now_ns()) + payload
+        pkt = NchkPacket.pack(seq, _now_ns(), payload)
         t_send = time.monotonic()
         try:
             sock.send(pkt)
@@ -111,9 +110,10 @@ def cmd_ping(args):
             except OSError as e:
                 print("[ping] recv error: %s" % e, flush=True)
                 break
-            if len(data) < HDR.size or data[:4] != MAGIC:
+            parsed = NchkPacket.unpack(data)
+            if parsed is None:
                 continue
-            magic, rseq, _tns = HDR.unpack_from(data)
+            rseq = parsed[0]
             if rseq != seq:
                 continue
             rtt_ms = (time.monotonic() - t_send) * 1000.0
@@ -186,11 +186,12 @@ def cmd_discover(args):
                 msg = json.loads(data.decode())
             except Exception:
                 continue
-            if not isinstance(msg, dict) or msg.get("type") != "beacon":
+            beacon = Beacon.from_json(msg)
+            if beacon is None:
                 continue
-            name = (msg.get("name") or "").strip()
-            ip = (msg.get("ip") or addr[0] or "").strip()
-            control = int(msg.get("control") or 15000)
+            name = beacon.name
+            ip = (beacon.ip or addr[0] or "").strip()
+            control = beacon.control
             key = name or ip
             now = time.monotonic()
             first = key not in seen
@@ -208,8 +209,8 @@ def cmd_discover(args):
 def cmd_burst(args):
     """单向灌包（无回显），看对端网卡/资源管理器速率；测丢包请用 ping。"""
     target = (args.host, args.port)
-    size = max(args.size, HDR.size)
-    payload = b"\x00" * (size - HDR.size)
+    size = max(args.size, NchkPacket.SIZE)
+    payload = b"\x00" * (size - NchkPacket.SIZE)
     sock = UdpSocket()
     print("[burst] -> %s:%s  size=%d  count=%d  rate=%d pkt/s" % (
         args.host, args.port, size, args.count, args.rate), flush=True)
@@ -217,7 +218,7 @@ def cmd_burst(args):
     t0 = time.monotonic()
     sent = 0
     for seq in range(args.count):
-        pkt = HDR.pack(MAGIC, seq, _now_ns()) + payload
+        pkt = NchkPacket.pack(seq, _now_ns(), payload)
         try:
             sock.sendto(pkt, target)
             sent += 1
