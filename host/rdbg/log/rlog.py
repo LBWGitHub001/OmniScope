@@ -12,6 +12,26 @@ REC_JSON = 0x00
 REC_IMG = 0x01
 
 
+def identify_magic(hdr):
+    """从 4 字节文件头识别 .rlog 版本。
+
+    @param hdr: 文件开头的字节；不足 4 字节视为无效。
+    @return: ``(magic, version, fmt)``，例如 ``(MAGIC_V2, "v2", "RLG2")``。
+    @raises ValueError: 过短或魔数未知。
+    """
+    if hdr is None or len(hdr) < 4:
+        raise ValueError("too short")
+    magic = struct.unpack("<I", hdr)[0]
+    if magic == MAGIC_V1:
+        return magic, "v1", "RLOG"
+    if magic == MAGIC_V2:
+        return magic, "v2", "RLG2"
+    raise ValueError(
+        f"bad magic 0x{magic:08x} "
+        f"(want 0x{MAGIC_V1:08x} or 0x{MAGIC_V2:08x})"
+    )
+
+
 def _read_exact(fp, n):
     buf = fp.read(n)
     if len(buf) != n:
@@ -55,21 +75,15 @@ def iter_records(path, include_jpeg=True):
         return
 
     with fp:
-        hdr = _read_exact(fp, 4)
-        if hdr is None:
-            print(f"[rlog] too short: {p}", file=sys.stderr)
+        try:
+            magic, _version, _fmt = identify_magic(_read_exact(fp, 4))
+        except ValueError as e:
+            print(f"[rlog] {e}: {p}", file=sys.stderr)
             return
-        magic = struct.unpack("<I", hdr)[0]
         if magic == MAGIC_V1:
             yield from _iter_v1(fp)
-        elif magic == MAGIC_V2:
-            yield from _iter_v2(fp, include_jpeg)
         else:
-            print(
-                f"[rlog] bad magic 0x{magic:08x} "
-                f"(want 0x{MAGIC_V1:08x} or 0x{MAGIC_V2:08x}): {p}",
-                file=sys.stderr,
-            )
+            yield from _iter_v2(fp, include_jpeg)
 
 
 def iter_record_locs(path):
@@ -99,24 +113,18 @@ def iter_record_locs(path):
         return
 
     with fp:
-        hdr = _read_exact(fp, 4)
-        if hdr is None:
-            print(f"[rlog] too short: {p}", file=sys.stderr)
+        try:
+            magic, _version, _fmt = identify_magic(_read_exact(fp, 4))
+        except ValueError as e:
+            print(f"[rlog] {e}: {p}", file=sys.stderr)
             return
-        magic = struct.unpack("<I", hdr)[0]
         fp.seek(0, os.SEEK_END)
         end = fp.tell()
         fp.seek(4)
         if magic == MAGIC_V1:
             yield from _iter_v1_locs(fp, end)
-        elif magic == MAGIC_V2:
-            yield from _iter_v2_locs(fp, end)
         else:
-            print(
-                f"[rlog] bad magic 0x{magic:08x} "
-                f"(want 0x{MAGIC_V1:08x} or 0x{MAGIC_V2:08x}): {p}",
-                file=sys.stderr,
-            )
+            yield from _iter_v2_locs(fp, end)
 
 
 def read_bytes(path, offset, length):

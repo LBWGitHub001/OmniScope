@@ -274,6 +274,7 @@ rx.active_sender / rx.active_port / rx.running
 ### 4.7 `rdbg.log.rlog`
 
 ```python
+identify_magic(hdr) -> (magic, version, fmt)  # 过短或未知则 ValueError
 iter_records(path, include_jpeg=True)  # generator
 summarize(path) -> (n_json, n_img, sender_name)
 ```

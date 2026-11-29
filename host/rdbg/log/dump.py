@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import json
 import os
-import struct
 import subprocess
 import sys
 import time
@@ -12,7 +11,7 @@ from collections import deque
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-from .rlog import MAGIC_V1, MAGIC_V2, iter_record_locs, iter_records
+from .rlog import identify_magic, iter_record_locs, iter_records
 
 # 与记录端 kImgSaveFps 一致；扫描不到有效间隔时用它。
 _DEFAULT_FPS = 30.0
@@ -85,15 +84,7 @@ def inspect_rlog(path):
     size = int(p.stat().st_size)
     with p.open("rb") as fp:
         hdr = fp.read(4)
-    if len(hdr) < 4:
-        raise ValueError("too short")
-    magic = struct.unpack("<I", hdr)[0]
-    if magic == MAGIC_V1:
-        version, fmt = "v1", "RLOG"
-    elif magic == MAGIC_V2:
-        version, fmt = "v2", "RLG2"
-    else:
-        raise ValueError(f"bad magic 0x{magic:08x}")
+    magic, version, fmt = identify_magic(hdr)
 
     n_json = n_img = 0
     img_ts = []
