@@ -9,6 +9,7 @@ if [ $# -lt 1 ] || [ "$1" = "-h" ] || [ "$1" = "--help" ]; then
   echo "Usage: $0 <file.rlog> [-o DIR] [--fps N]"
   echo "  Writes DIR/log.txt, DIR/plot.txt, DIR/images.mp4"
   echo "  Default DIR: <stem>_dump next to the .rlog"
+  echo "  Default fps: detect from image timestamps; --fps N overrides"
   exit 1
 fi
 

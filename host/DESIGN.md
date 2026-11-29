@@ -147,7 +147,7 @@ class FooSource:
 
 `watch` 参数：`--port`(8080) `--data-port`(15001) `--peer-port`(15100) `--discover-port`(15999) `--download-assets` `--no-browser`  
 `replay` 参数：`rlog` `--host`(127.0.0.1) `--port`(8765) `--max-mb`(1024) `--no-browser`  
-`dump` 参数：`rlog` `-o/--output`（默认旁路 `<stem>_dump/`） `--fps`(10)
+`dump` 参数：`rlog` `-o/--output`（默认旁路 `<stem>_dump/`） `--fps`（可选覆盖；默认按图像时间戳检测）
 
 ### 4.2 `rdbg.http.shell.Shell`
 
@@ -277,11 +277,11 @@ Magic：v1 `0x524C4F47`（仅 JSON），v2 `0x32474C52`（`RLG2`）。v2：`type
 ### 4.7b `rdbg.log.dump`
 
 ```python
-dump_rlog(path, out_dir, fps=10.0) -> dict
-dump_rlog_to_path(rlog_path, output=None, fps=10.0) -> exit_code
+dump_rlog(path, out_dir, fps=None, on_event=None) -> dict
+dump_rlog_to_path(rlog_path, output=None, fps=None) -> exit_code
 ```
 
-输出目录内：`log.txt`、`plot.txt`（行格式 `[t][LOG|PLOT]-----...`），以及按时间序合成的 `images.mp4`（需 OpenCV）。相对时间相对文件首条 `ts`。
+输出目录内：`log.txt`、`plot.txt`（行格式 `[t][LOG|PLOT]-----...`），以及按时间序合成的 `images.mp4`（需 OpenCV）。相对时间相对文件首条 `ts`。`fps=None` 时用图像时间戳中位间隔估帧率（失败回落 30）。`on_event` 收到 `phase` / `progress` / `log` 快照。
 
 ### 4.8 `rdbg.log.session`
 
