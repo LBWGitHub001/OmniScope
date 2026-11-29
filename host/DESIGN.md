@@ -317,6 +317,7 @@ load_session_or_exit(path, max_bytes=...)  # 失败 SystemExit 1/2
 - `attach()` 仍提供旧路径：`GET /events`、`GET /select?sender=`、`GET /img_subscribe`（给仍直接调用 `attach` 的代码）。
 - 听 beacon；向每辆在线车 `register`；队首 `head_alive`，follower `subscribe`
 - 3s 无 beacon 的车从 `senders` 拿掉，不清车上队列
+- 读某车地址用 `robot_info(name)`，返回加锁后的副本。调用方不读 `robots` 或 `_lock`
 
 **`ReplaySource(session)`**
 

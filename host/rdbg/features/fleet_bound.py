@@ -115,9 +115,7 @@ class FleetBoundFeature(Feature):
         name = self._sender
         if not name or not self._source:
             return "", {}
-        with self._source._lock:
-            info = dict(self._source.robots.get(name) or {})
-        return name, info
+        return name, self._source.robot_info(name)
 
     def _handle_events(self, handler):
         write_sse(handler, self.sse, on_connect=self.on_sse_connect)

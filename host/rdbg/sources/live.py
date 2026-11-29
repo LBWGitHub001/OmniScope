@@ -52,6 +52,16 @@ class LiveSource:
         self._last_alive = {}
         self._lost_since = {}
         self._last_senders = []
+
+    def robot_info(self, name):
+        """返回某车当前地址的副本。
+
+        @param name: beacon 里的 ``name``。
+        @return: 含 ``ip`` / ``control`` 等字段的 dict；没有该车时为空 dict。
+        """
+        with self._lock:
+            info = self.robots.get(name)
+            return dict(info) if info else {}
         self._img_by_key = {}
         self._last_img_sub = 0.0
         if self._target:
