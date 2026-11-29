@@ -203,7 +203,7 @@ write_sse(handler, q, on_connect=None)  # 阻塞直到客户端断开
 
 ### 4.5 `rdbg.net.control` / `peer`
 
-消息格式见 [`PROTOCOL.md`](PROTOCOL.md)。
+消息格式见 [`PROTOCOL.md`](PROTOCOL.md)。UDP 套接字只用 `rdbg.net.socket.UdpSocket`（`SO_REUSEADDR`，可选广播和 `SO_REUSEPORT`），`Discovery`、`RobotClient`、Netcheck 不再各自创建套接字。
 
 ```python
 Discovery(port=15999, host_id="")

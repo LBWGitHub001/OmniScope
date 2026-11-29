@@ -26,17 +26,11 @@ import struct
 import sys
 import time
 
+from rdbg.net.socket import UdpSocket
+
 MAGIC = b"NCHK"
 HDR = struct.Struct("<4sIQ")  # magic, seq, t_ns
 BEACON_PORT = 15999
-
-
-def _udp(broadcast=False):
-    sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-    sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-    if broadcast:
-        sock.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
-    return sock
 
 
 def _now_ns():
@@ -44,7 +38,7 @@ def _now_ns():
 
 
 def cmd_echo(args):
-    sock = _udp()
+    sock = UdpSocket()
     sock.bind(("0.0.0.0", args.port))
     sock.settimeout(1.0)
     print("[echo] listening UDP 0.0.0.0:%s  (Ctrl+C stop)" % args.port, flush=True)
@@ -73,7 +67,7 @@ def cmd_ping(args):
     target = (args.host, args.port)
     size = max(args.size, HDR.size)
     payload = b"\x00" * (size - HDR.size)
-    sock = _udp()
+    sock = UdpSocket()
     sock.settimeout(args.timeout)
     # connect so ICMP unreachable surfaces on some systems
     try:
@@ -172,7 +166,7 @@ def cmd_ping(args):
 
 
 def cmd_discover(args):
-    sock = _udp(broadcast=True)
+    sock = UdpSocket(broadcast=True)
     try:
         sock.bind(("0.0.0.0", args.port))
     except OSError as e:
@@ -216,7 +210,7 @@ def cmd_burst(args):
     target = (args.host, args.port)
     size = max(args.size, HDR.size)
     payload = b"\x00" * (size - HDR.size)
-    sock = _udp()
+    sock = UdpSocket()
     print("[burst] -> %s:%s  size=%d  count=%d  rate=%d pkt/s" % (
         args.host, args.port, size, args.count, args.rate), flush=True)
     interval = 1.0 / max(args.rate, 1)

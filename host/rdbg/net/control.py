@@ -5,6 +5,8 @@ import socket
 import threading
 import time
 
+from .socket import UdpSocket
+
 DISCOVER_PORT = 15999
 BEACON_STALE_S = 3.0
 
@@ -24,19 +26,6 @@ def app_feature(app):
     return APP_FEATURES.get(normalize_app(app), "watch")
 
 
-def _udp(broadcast=False, reuse_port=False):
-    sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-    sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-    if reuse_port and hasattr(socket, "SO_REUSEPORT"):
-        try:
-            sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEPORT, 1)
-        except OSError:
-            pass
-    if broadcast:
-        sock.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
-    return sock
-
-
 class Discovery:
     """Listen for robot beacons on :15999. Beacon never stops on the robot."""
 
@@ -49,7 +38,7 @@ class Discovery:
         self._running = False
 
     def start(self):
-        sock = _udp(broadcast=True, reuse_port=True)
+        sock = UdpSocket(broadcast=True, reuse_port=True)
         sock.bind(("0.0.0.0", self.port))
         sock.settimeout(0.5)
         self._sock = sock
@@ -119,7 +108,7 @@ class RobotClient:
         self.host_name = host_name
         self.data_port = int(data_port)
         self.peer_port = int(peer_port)
-        self._sock = _udp()
+        self._sock = UdpSocket()
 
     def close(self):
         try:

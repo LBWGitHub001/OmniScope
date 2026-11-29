@@ -9,19 +9,12 @@ import threading
 import time
 import uuid
 
+from ..net.socket import UdpSocket
 from .base import Feature, json_body, send_json
 
 MAGIC = b"NCHK"
 HDR = struct.Struct("<4sIQ")
 BEACON_PORT = 15999
-
-
-def _udp(broadcast=False):
-    sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-    sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-    if broadcast:
-        sock.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
-    return sock
 
 
 class NetcheckFeature(Feature):
@@ -95,7 +88,7 @@ class NetcheckFeature(Feature):
             self._beacons = []
 
         def _loop():
-            sock = _udp(broadcast=True)
+            sock = UdpSocket(broadcast=True)
             try:
                 sock.bind(("0.0.0.0", port))
             except OSError as e:
@@ -165,7 +158,7 @@ class NetcheckFeature(Feature):
         stats = {"replies": 0, "last": ""}
 
         def _loop():
-            sock = _udp()
+            sock = UdpSocket()
             try:
                 sock.bind(("0.0.0.0", port))
             except OSError as e:
@@ -239,7 +232,7 @@ class NetcheckFeature(Feature):
 
         def _work():
             payload = b"\x00" * (size - HDR.size)
-            sock = _udp()
+            sock = UdpSocket()
             sock.settimeout(timeout)
             try:
                 sock.connect((host, port))
