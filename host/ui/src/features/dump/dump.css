@@ -13,6 +13,10 @@
   padding: 12px 14px;
   flex-shrink: 0;
 }
+.dump-card.dump-drop-on {
+  border-color: var(--accent);
+  box-shadow: inset 0 0 0 1px var(--accent);
+}
 .dump-card h3 {
   margin: 0 0 8px;
   font-size: 13px;
@@ -183,6 +187,47 @@
 .dump-file-st.writing { color: var(--accent-ink); }
 .dump-file-st.ready { color: var(--ok); }
 .dump-file-st.skipped { color: var(--faint); }
+.dump-queue {
+  list-style: none;
+  margin: 4px 0 8px;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--canvas);
+  max-height: 180px;
+  overflow: auto;
+}
+.dump-queue-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px;
+  border-bottom: 1px solid var(--hairline);
+  cursor: grab;
+}
+.dump-queue-item:last-child { border-bottom: none; }
+.dump-queue-item.running { cursor: default; }
+.dump-queue-item.dragging { opacity: 0.55; }
+.dump-queue-handle {
+  color: var(--faint);
+  font-size: 11px;
+  letter-spacing: -2px;
+  user-select: none;
+}
+.dump-queue-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text);
+  font-size: 12px;
+}
+.dump-queue-st { font-size: 11px; color: var(--muted); flex-shrink: 0; }
+.dump-queue-st.running { color: var(--accent-ink); }
+.dump-queue-st.done { color: var(--ok); }
+.dump-queue-st.error { color: var(--err); }
+.dump-queue-rm { padding: 2px 8px; height: 24px; min-width: 0; }
 
 @media (max-width: 860px) {
   .dump-mid { grid-template-columns: 1fr; }

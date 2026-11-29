@@ -62,6 +62,51 @@ function fmtBytes(n: number) {
   return `${(n / (1024 * 1024)).toFixed(1)} MB`;
 }
 
+type QueueItem = {
+  id: string;
+  path: string;
+  name: string;
+  status: "queued" | "running" | "done" | "error";
+  error?: string;
+};
+
+type FileWithPath = File & { path?: string };
+
+function newItem(path: string): QueueItem {
+  const trimmed = path.trim();
+  const name = trimmed.split(/[/\\]/).pop() || trimmed;
+  return { id: `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`, path: trimmed, name, status: "queued" };
+}
+
+function isRlogPath(p: string) {
+  return p.toLowerCase().endsWith(".rlog");
+}
+
+function pathsFromUriList(text: string) {
+  const out: string[] = [];
+  for (const line of text.split(/\r?\n/)) {
+    const s = line.trim();
+    if (!s || s.startsWith("#")) continue;
+    let path = s;
+    if (s.startsWith("file:")) {
+      try {
+        path = decodeURIComponent(new URL(s).pathname);
+      } catch {
+        continue;
+      }
+    }
+    if (isRlogPath(path) && (path.startsWith("/") || /^[A-Za-z]:[\\/]/.test(path))) {
+      out.push(path);
+    }
+  }
+  return out;
+}
+
+function fileLocalPath(file: FileWithPath) {
+  const p = file.path;
+  return typeof p === "string" && p ? p : "";
+}
+
 function DumpFpsChart({ series, avg }: { series: FpsPt[]; avg: number | null }) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const chartRef = useRef<Chart | null>(null);
@@ -150,9 +195,16 @@ export function DumpPage() {
   const { base } = useInstance();
   const [path, setPath] = useState("");
   const [output, setOutput] = useState("");
+  const [queue, setQueue] = useState<QueueItem[]>([]);
   const [job, setJob] = useState<Job | null>(null);
   const [err, setErr] = useState("");
   const [previewUrl, setPreviewUrl] = useState("");
+  const [dragOver, setDragOver] = useState(false);
+  const dragFrom = useRef<number | null>(null);
+  const batchRef = useRef({ active: false });
+  const [batching, setBatching] = useState(false);
+  const queueRef = useRef<QueueItem[]>([]);
+  queueRef.current = queue;
 
   useEffect(() => {
     if (!job || job.state === "done" || job.state === "error") return;
@@ -196,23 +248,141 @@ export function DumpPage() {
     [previewUrl]
   );
 
-  const run = async () => {
-    setErr("");
-    setJob(null);
-    setPreviewUrl("");
-    try {
-      const res = await postJson<{ ok: boolean; job_id?: string; error?: string }>(
-        `${base}/run`,
-        { path, output: output || undefined }
-      );
-      if (!res.ok || !res.job_id) throw new Error(res.error || "failed");
-      setJob({ id: res.job_id, state: "running", progress: 0, phase: "scan", logs: [] });
-    } catch (e) {
-      setErr(String(e));
+  const addPaths = (paths: string[]) => {
+    const uniq = paths.map((p) => p.trim()).filter((p) => p && isRlogPath(p));
+    if (!uniq.length) return;
+    const have = new Set(queueRef.current.map((q) => q.path));
+    const extra = uniq.filter((p) => !have.has(p)).map(newItem);
+    if (!extra.length) return;
+    queueRef.current = [...queueRef.current, ...extra];
+    setQueue(queueRef.current);
+  };
+
+  const addPathInput = () => {
+    if (!path.trim()) return;
+    addPaths([path]);
+    setPath("");
+  };
+
+  const uploadFile = async (file: File) => {
+    const r = await fetch(`${base}/upload?name=${encodeURIComponent(file.name)}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/octet-stream" },
+      body: file,
+    });
+    const j = (await r.json()) as { ok?: boolean; path?: string; error?: string };
+    if (!j.ok || !j.path) throw new Error(j.error || "upload failed");
+    addPaths([j.path]);
+  };
+
+  const ingestDrop = async (dt: DataTransfer) => {
+    const fromList = pathsFromUriList(`${dt.getData("text/uri-list")}\n${dt.getData("text/plain")}`);
+    if (fromList.length) {
+      addPaths(fromList);
+      return;
+    }
+    const files = [...(dt.files || [])].filter((f) => isRlogPath(f.name));
+    for (const f of files) {
+      const local = fileLocalPath(f);
+      if (local) addPaths([local]);
+      else await uploadFile(f);
     }
   };
 
+  const moveItem = (from: number, to: number) => {
+    if (from === to || from < 0 || to < 0) return;
+    setQueue((prev) => {
+      if (from >= prev.length || to >= prev.length) return prev;
+      if (prev[from].status === "running" || prev[to].status === "running") return prev;
+      const next = [...prev];
+      const [item] = next.splice(from, 1);
+      next.splice(to, 0, item);
+      return next;
+    });
+  };
+
+  const startOne = async (item: QueueItem) => {
+    const res = await postJson<{ ok: boolean; job_id?: string; error?: string }>(`${base}/run`, {
+      path: item.path,
+      output: output || undefined,
+    });
+    if (!res.ok || !res.job_id) throw new Error(res.error || "failed");
+    queueRef.current = queueRef.current.map((q) =>
+      q.id === item.id ? { ...q, status: "running" as const } : q
+    );
+    setQueue(queueRef.current);
+    setPreviewUrl("");
+    setJob({ id: res.job_id, state: "running", progress: 0, phase: "scan", logs: [] });
+  };
+
+  const startNext = async () => {
+    const next = queueRef.current.find((q) => q.status === "queued");
+    if (!next) {
+      batchRef.current.active = false;
+      setBatching(false);
+      return;
+    }
+    try {
+      await startOne(next);
+    } catch (e) {
+      setQueue((prev) =>
+        prev.map((q) => (q.id === next.id ? { ...q, status: "error" as const, error: String(e) } : q))
+      );
+      setErr(String(e));
+      await startNext();
+    }
+  };
+
+  const finishedJob = useRef("");
+  useEffect(() => {
+    if (!batchRef.current.active || !job) return;
+    if (job.state !== "done" && job.state !== "error") return;
+    if (finishedJob.current === job.id) return;
+    finishedJob.current = job.id;
+    const running = queueRef.current.find((q) => q.status === "running");
+    if (running) {
+      const nextStatus = job.state === "error" ? "error" : "done";
+      queueRef.current = queueRef.current.map((q) =>
+        q.id === running.id ? { ...q, status: nextStatus, error: job.error } : q
+      );
+      setQueue(queueRef.current);
+    }
+    const t = window.setTimeout(() => {
+      void startNext();
+    }, 0);
+    return () => window.clearTimeout(t);
+  }, [job?.state, job?.id]);
+
+  const run = async () => {
+    setErr("");
+    const extra = path.trim();
+    if (extra) {
+      if (!queueRef.current.some((q) => q.path === extra)) {
+        const item = newItem(extra);
+        queueRef.current = [...queueRef.current, item];
+        setQueue(queueRef.current);
+      }
+      setPath("");
+    }
+    if (!queueRef.current.some((q) => q.status === "queued")) {
+      setErr("请先拖入或添加 .rlog");
+      return;
+    }
+    if (batchRef.current.active) return;
+    batchRef.current.active = true;
+    setBatching(true);
+    await startNext();
+  };
+
   const pct = Math.max(0, Math.min(100, Math.round(job?.progress ?? 0)));
+  const doneN = queue.filter((q) => q.status === "done" || q.status === "error").length;
+  const overall =
+    queue.length > 1
+      ? Math.round(((doneN + (job?.state === "running" ? pct / 100 : 0)) / queue.length) * 100)
+      : job
+        ? pct
+        : 0;
+  const barPct = queue.length > 1 ? overall : pct;
   const phase = job?.phase ? PHASE_LABEL[job.phase] || job.phase : "等待开始";
   const lastLog = (job?.logs && job.logs.length) ? job.logs[job.logs.length - 1] : "";
   const series = job?.fps_series || [];
@@ -235,11 +405,30 @@ export function DumpPage() {
         <strong>Dump</strong>
       </div>
       <div className="feature-body fill dump-dash">
-        <section className="dump-card">
+        <section
+          className={`dump-card${dragOver ? " dump-drop-on" : ""}`}
+          onDragOver={(e) => {
+            if (e.dataTransfer.types.includes("Files") || e.dataTransfer.types.includes("text/uri-list")) {
+              e.preventDefault();
+              setDragOver(true);
+            }
+          }}
+          onDragLeave={() => setDragOver(false)}
+          onDrop={async (e) => {
+            if (e.dataTransfer.getData("text/plain").startsWith("idx:")) return;
+            e.preventDefault();
+            setDragOver(false);
+            try {
+              await ingestDrop(e.dataTransfer);
+            } catch (ex) {
+              setErr(String(ex));
+            }
+          }}
+        >
           <div className="dump-task-head">
             <div>
               <h3>导出任务</h3>
-              <p className="dump-card-sub">RLOG 文件与输出目录</p>
+              <p className="dump-card-sub">拖入多个 .rlog，或填写路径后添加；队列可拖动排序</p>
             </div>
             <span className="dump-fps-badge mono">
               FPS
@@ -248,24 +437,92 @@ export function DumpPage() {
           </div>
           <div className="form-row">
             <label>.rlog</label>
-            <input value={path} onChange={(e) => setPath(e.target.value)} placeholder="logs/run_xxx.rlog" />
+            <input
+              value={path}
+              onChange={(e) => setPath(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") {
+                  e.preventDefault();
+                  addPathInput();
+                }
+              }}
+              placeholder="拖入文件，或输入路径后回车"
+            />
+            <button type="button" className="ghost" onClick={addPathInput} disabled={!path.trim()}>
+              添加
+            </button>
           </div>
           <div className="form-row">
             <label>输出目录</label>
-            <input value={output} onChange={(e) => setOutput(e.target.value)} placeholder="默认 <stem>_dump" />
-            <button type="button" onClick={run} disabled={!path || job?.state === "running"}>
-              开始导出
+            <input value={output} onChange={(e) => setOutput(e.target.value)} placeholder="默认各文件旁 <stem>_dump" />
+            <button
+              type="button"
+              onClick={run}
+              disabled={batching || job?.state === "running"}
+            >
+              {queue.length > 1 ? `批量导出 (${queue.filter((q) => q.status === "queued").length || queue.length})` : "开始导出"}
             </button>
           </div>
+          {queue.length > 0 && (
+            <ul className="dump-queue">
+              {queue.map((item, i) => (
+                <li
+                  key={item.id}
+                  className={`dump-queue-item ${item.status}${dragFrom.current === i ? " dragging" : ""}`}
+                  draggable={item.status !== "running"}
+                  onDragStart={(e) => {
+                    dragFrom.current = i;
+                    e.dataTransfer.setData("text/plain", `idx:${i}`);
+                    e.dataTransfer.effectAllowed = "move";
+                  }}
+                  onDragOver={(e) => {
+                    e.preventDefault();
+                    e.dataTransfer.dropEffect = "move";
+                  }}
+                  onDrop={(e) => {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    const raw = e.dataTransfer.getData("text/plain");
+                    const from = raw.startsWith("idx:") ? Number(raw.slice(4)) : Number(raw);
+                    if (Number.isFinite(from)) moveItem(from, i);
+                    dragFrom.current = null;
+                  }}
+                  onDragEnd={() => {
+                    dragFrom.current = null;
+                  }}
+                >
+                  <span className="dump-queue-handle" title="拖动排序">⋮⋮</span>
+                  <span className="dump-queue-name mono" title={item.path}>{item.name}</span>
+                  <span className={`dump-queue-st ${item.status}`}>
+                    {item.status === "queued" ? "排队" : item.status === "running" ? "导出中" : item.status === "done" ? "完成" : "失败"}
+                  </span>
+                  {item.status === "queued" && (
+                    <button
+                      type="button"
+                      className="ghost dump-queue-rm"
+                      onClick={() => {
+                        queueRef.current = queueRef.current.filter((q) => q.id !== item.id);
+                        setQueue(queueRef.current);
+                      }}
+                    >
+                      移除
+                    </button>
+                  )}
+                </li>
+              ))}
+            </ul>
+          )}
           {err && <p className="err-text">{err}</p>}
           {job?.error ? <p className="err-text">{job.error}</p> : null}
-          <div className="dump-progress" role="progressbar" aria-valuenow={pct} aria-valuemin={0} aria-valuemax={100}>
+          <div className="dump-progress" role="progressbar" aria-valuenow={barPct} aria-valuemin={0} aria-valuemax={100}>
             <div className="dump-progress-track">
-              <div className={`dump-progress-fill${fillClass}`} style={{ width: `${job ? pct : 0}%` }} />
+              <div className={`dump-progress-fill${fillClass}`} style={{ width: `${job || queue.length ? barPct : 0}%` }} />
             </div>
             <div className="dump-progress-meta mono">
               <span>
-                {job ? `${pct}% · ${phase}` : "未开始"}
+                {job
+                  ? `${pct}% · ${phase}${queue.length > 1 ? ` · ${doneN + (job.state === "running" ? 1 : 0)}/${queue.length}` : ""}`
+                  : "未开始"}
               </span>
               <span>{job?.output || ""}</span>
             </div>

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import tempfile
 import threading
 import uuid
 from pathlib import Path
@@ -49,6 +50,7 @@ class DumpFeature(Feature):
     def attach(self, shell):
         p = getattr(self, "api_prefix", "/api/dump")
         shell.route(p + "/run", self._handle_run, methods=("POST",))
+        shell.route(p + "/upload", self._handle_upload, methods=("POST",))
         shell.route(p + "/jobs/", self._handle_job, prefix=True)
 
     def on_start(self, config):
@@ -161,6 +163,22 @@ class DumpFeature(Feature):
         if self.status().get("state") != "running":
             self.start({})
         send_json(handler, {"ok": True, "job_id": job_id})
+
+    def _handle_upload(self, handler):
+        """把拖入的 .rlog 落到临时目录，返回本机路径供 dump 使用。"""
+        qname = (handler.query.get("name") or ["upload.rlog"])[0]
+        name = Path(str(qname)).name or "upload.rlog"
+        if not name.lower().endswith(".rlog"):
+            name += ".rlog"
+        raw = getattr(handler, "body", b"") or b""
+        if not raw:
+            send_json(handler, {"ok": False, "error": "empty upload"}, code=400)
+            return
+        dest_dir = Path(tempfile.gettempdir()) / "omniscope-dump-upload"
+        dest_dir.mkdir(parents=True, exist_ok=True)
+        dest = dest_dir / f"{uuid.uuid4().hex[:8]}_{name}"
+        dest.write_bytes(raw)
+        send_json(handler, {"ok": True, "path": str(dest)})
 
     def _handle_job(self, handler):
         parts = handler.route_path.strip("/").split("/")
