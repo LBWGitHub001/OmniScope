@@ -354,6 +354,10 @@ apps.hub_app.run(host="0.0.0.0", port=8080, no_browser=False, open_path="/") -> 
 
 唯一入口进程。`python -m rdbg watch` / `calibrate` / `replay` 也调用它，打开门户首页。
 
+### 4.11 `rdbg.swd.proto`
+
+`parse_plot_header` / `parse_plot_channels` / `parse_plot_points` / `parse_watch_table` / `decode_scalar` / `encode_scalar` 只处理 OMPL / OMWT 字节。OpenOCD telnet 仍在 `swd/client.py`。
+
 ---
 
 ## 5. 前端
