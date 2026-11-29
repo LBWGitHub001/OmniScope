@@ -45,8 +45,8 @@ def _parser():
     dump.add_argument("rlog", help="path to .rlog")
     dump.add_argument("-o", "--output", default=None,
                       help="output directory (default: <stem>_dump next to rlog)")
-    dump.add_argument("--fps", type=float, default=10.0,
-                      help="images.mp4 frame rate (default 10)")
+    dump.add_argument("--fps", type=float, default=None,
+                      help="images.mp4 frame rate (default: detect from timestamps)")
 
     swd = sub.add_parser("swd", help="OpenOCD SWD live memory symbol monitor")
     swd.add_argument("--port", type=int, default=8080, help="HTTP port")

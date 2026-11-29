@@ -4,9 +4,17 @@ from __future__ import annotations
 
 import json
 import sys
+import time
 from pathlib import Path
 
-from .rlog import iter_records
+from .rlog import iter_record_locs, iter_records
+
+# 与记录端 kImgSaveFps 一致；扫描不到有效间隔时用它。
+_DEFAULT_FPS = 30.0
+_FPS_MIN = 1.0
+_FPS_MAX = 120.0
+_PROGRESS_INTERVAL_S = 0.2
+_BAR_WIDTH = 24
 
 
 def _rel_t(ts, t0):
@@ -21,12 +29,136 @@ def _fmt_line(t_rel, typ, body):
     return f"[{t_rel:.6f}][{typ}]-----{body}"
 
 
+def _median(values):
+    """返回已排序副本的中位数。
+
+    @param values: 非空数值序列。
+    @return: 中位值；偶数长度取偏右那个，避免浮点平均抹掉真实间隔。
+    """
+    ordered = sorted(values)
+    return ordered[len(ordered) // 2]
+
+
+def fps_from_image_ts(img_ts):
+    """用相邻图像时间戳估算合成视频帧率。
+
+    只取正间隔的中位数，停录造成的大空洞不会把帧率拉低。
+
+    @param img_ts: 按文件顺序的图像 ``ts``（纳秒）。
+    @return: ``(fps, median_dt_ns)``；无法估计时 ``(None, None)``。
+    """
+    dts = []
+    for prev, cur in zip(img_ts, img_ts[1:]):
+        dt = int(cur) - int(prev)
+        if dt > 0:
+            dts.append(dt)
+    if not dts:
+        return None, None
+    median_dt = _median(dts)
+    if median_dt <= 0:
+        return None, None
+    fps = 1e9 / median_dt
+    fps = max(_FPS_MIN, min(_FPS_MAX, fps))
+    return round(fps, 2), median_dt
+
+
+class _Progress:
+    """把扫描/写出进度节流后交给 ``on_event``。"""
+
+    def __init__(self, on_event=None):
+        self.on_event = on_event
+        self.phase = "scan"
+        self.progress = 0
+        self.n_done = 0
+        self.n_total = 0
+        self.fps = None
+        self._last = 0.0
+
+    def log(self, msg):
+        """立刻发出一条里程碑日志，并带上当前进度快照。"""
+        self._send(log=msg, force=True)
+
+    def update(self, *, phase=None, progress=None, n_done=None, n_total=None,
+               fps=None, force=False):
+        if phase is not None:
+            self.phase = phase
+        if progress is not None:
+            self.progress = max(0, min(100, int(progress)))
+        if n_done is not None:
+            self.n_done = n_done
+        if n_total is not None:
+            self.n_total = n_total
+        if fps is not None:
+            self.fps = fps
+        self._send(force=force)
+
+    def snapshot(self, log=None):
+        ev = {
+            "phase": self.phase,
+            "progress": self.progress,
+            "n_done": self.n_done,
+            "n_total": self.n_total,
+            "fps": self.fps,
+        }
+        if log is not None:
+            ev["log"] = log
+        return ev
+
+    def _send(self, log=None, force=False):
+        now = time.monotonic()
+        if not force and now - self._last < _PROGRESS_INTERVAL_S:
+            return
+        self._last = now
+        if self.on_event is not None:
+            self.on_event(self.snapshot(log))
+
+
+class _CliReporter:
+    """命令行：stderr 画 ``\\r`` 进度条，日志单独成行。"""
+
+    def __init__(self):
+        self._bar_open = False
+
+    def __call__(self, ev):
+        log = ev.get("log")
+        if log:
+            self._end_bar()
+            print(f"[dump] {log}", file=sys.stderr)
+        phase = ev.get("phase") or ""
+        if phase == "done":
+            self._end_bar()
+            return
+        self._draw(ev)
+
+    def _draw(self, ev):
+        pct = int(ev.get("progress") or 0)
+        filled = max(0, min(_BAR_WIDTH, int(round(_BAR_WIDTH * pct / 100.0))))
+        bar = "#" * filled + "-" * (_BAR_WIDTH - filled)
+        phase = ev.get("phase") or ""
+        line = f"[dump] [{bar}] {pct:3d}% {phase}"
+        if sys.stderr.isatty():
+            sys.stderr.write("\r" + line)
+            sys.stderr.flush()
+            self._bar_open = True
+        else:
+            # 管道里没有回车刷新，约每 10% 打一行以免刷屏。
+            if pct % 10 == 0 or phase in ("scan", "write") and pct == 0:
+                print(line, file=sys.stderr)
+
+    def _end_bar(self):
+        if self._bar_open:
+            sys.stderr.write("\n")
+            sys.stderr.flush()
+            self._bar_open = False
+
+
 class _VideoSink:
     """逐帧解码写入 mp4，不把整段 JPEG 留在内存。"""
 
-    def __init__(self, out_path, fps):
+    def __init__(self, out_path, fps, on_log=None):
         self.out_path = Path(out_path)
         self.fps = float(fps)
+        self.on_log = on_log
         self.writer = None
         self.cv2 = None
         self.np = None
@@ -34,6 +166,12 @@ class _VideoSink:
         self.h0 = 0
         self.n = 0
         self._failed = False
+
+    def _log(self, msg):
+        if self.on_log is not None:
+            self.on_log(msg)
+        else:
+            print(f"[dump] {msg}", file=sys.stderr)
 
     def add(self, jpeg):
         if self._failed or not jpeg:
@@ -43,11 +181,10 @@ class _VideoSink:
                 import cv2
                 import numpy as np
             except ImportError:
-                print(
-                    "[dump] opencv not installed; skip video "
+                self._log(
+                    "opencv not installed; skip video "
                     "(use host/.venv via dump.sh, or pip install "
-                    "opencv-python-headless)",
-                    file=sys.stderr,
+                    "opencv-python-headless)"
                 )
                 self._failed = True
                 return
@@ -68,7 +205,7 @@ class _VideoSink:
                 str(self.out_path), fourcc, self.fps, (w0, h0)
             )
             if not writer.isOpened():
-                print(f"[dump] VideoWriter failed: {self.out_path}", file=sys.stderr)
+                self._log(f"VideoWriter failed: {self.out_path}")
                 self._failed = True
                 return
             self.writer = writer
@@ -103,27 +240,81 @@ class _VideoSink:
         return ok
 
 
-def dump_rlog(path, out_dir, fps=10.0):
-    """Write log.txt / plot.txt / images.mp4 under out_dir.
+def _scan_rlog(path, prog):
+    """扫描记录位置：计数、收集图像时间戳，不读 JPEG 正文。
 
-    按记录流式写出：日志/曲线立刻落盘，图像解码一帧写入一帧。
+    @param path: `.rlog` 路径。
+    @param prog: 进度发射器。
+    @return: ``(n_total, img_ts)``。
+    """
+    p = Path(path)
+    try:
+        size = p.stat().st_size
+    except OSError:
+        size = 0
+    n_total = 0
+    img_ts = []
+    prog.update(phase="scan", progress=0, n_done=0, n_total=0, force=True)
+    prog.log(f"scan {p.name}")
+    for loc in iter_record_locs(p):
+        n_total += 1
+        if loc.get("kind") == "img":
+            img_ts.append(int(loc.get("ts") or 0))
+        off = int(loc.get("rec_off") or 0)
+        pct = int(off * 100 / size) if size else 0
+        prog.update(phase="scan", progress=pct, n_done=n_total, n_total=n_total)
+    prog.update(
+        phase="scan", progress=100, n_done=n_total, n_total=n_total, force=True
+    )
+    return n_total, img_ts
+
+
+def dump_rlog(path, out_dir, fps=None, on_event=None):
+    """把 `.rlog` 写出为 log.txt / plot.txt / images.mp4。
+
+    先扫描记录位置估算视频帧率，再流式写出：日志/曲线立刻落盘，
+    图像解码一帧写入一帧。``fps`` 为 ``None`` 时按图像时间戳中位间隔
+    自动检测；检测失败回落到 30。
 
     @param path: `.rlog` 路径。
     @param out_dir: 输出目录。
-    @param fps: 视频帧率。
-    @return: 含计数的 dict。
+    @param fps: 视频帧率；``None`` 表示自动检测。
+    @param on_event: 可选回调，收到含 ``phase`` / ``progress`` / ``log`` 的 dict。
+    @return: 含计数与所用 fps 的 dict。
     """
     p = Path(path)
     out = Path(out_dir)
     out.mkdir(parents=True, exist_ok=True)
+    prog = _Progress(on_event)
+
+    n_total, img_ts = _scan_rlog(p, prog)
+    prog.log(f"records={n_total} images={len(img_ts)}")
+
+    override = fps is not None
+    detected, median_dt = fps_from_image_ts(img_ts)
+    if override:
+        used_fps = float(fps)
+        prog.log(f"fps={used_fps:g} (override)")
+    elif detected is not None:
+        used_fps = detected
+        dt_ms = median_dt / 1e6
+        prog.log(f"fps={used_fps:g} (median interval {dt_ms:.3f} ms)")
+    else:
+        used_fps = _DEFAULT_FPS
+        prog.log(f"fps={used_fps:g} (fallback; not enough image intervals)")
+    prog.update(fps=used_fps, force=True)
 
     log_path = out / "log.txt"
     plot_path = out / "plot.txt"
     video_path = out / "images.mp4"
-    sink = _VideoSink(video_path, fps)
+    sink = _VideoSink(video_path, used_fps, on_log=prog.log)
 
     t0 = None
     n_log = n_plot = n_img = 0
+    n_done = 0
+
+    prog.update(phase="write", progress=0, n_done=0, n_total=n_total, force=True)
+    prog.log("write log.txt / plot.txt / images.mp4")
 
     with log_path.open("w", encoding="utf-8") as log_fp, \
          plot_path.open("w", encoding="utf-8") as plot_fp:
@@ -143,18 +334,21 @@ def dump_rlog(path, out_dir, fps=10.0):
             if kind == "img":
                 n_img += 1
                 sink.add(rec.get("jpeg") or b"")
-                continue
-
-            obj = rec.get("obj") or {}
-            if _is_log(obj):
-                level = obj.get("level", "INFO")
-                msg = obj.get("msg", "")
-                log_fp.write(_fmt_line(t_rel, "LOG", f"[{level}] {msg}") + "\n")
-                n_log += 1
             else:
-                body = json.dumps(obj, ensure_ascii=False, separators=(",", ":"))
-                plot_fp.write(_fmt_line(t_rel, "PLOT", body) + "\n")
-                n_plot += 1
+                obj = rec.get("obj") or {}
+                if _is_log(obj):
+                    level = obj.get("level", "INFO")
+                    msg = obj.get("msg", "")
+                    log_fp.write(_fmt_line(t_rel, "LOG", f"[{level}] {msg}") + "\n")
+                    n_log += 1
+                else:
+                    body = json.dumps(obj, ensure_ascii=False, separators=(",", ":"))
+                    plot_fp.write(_fmt_line(t_rel, "PLOT", body) + "\n")
+                    n_plot += 1
+
+            n_done += 1
+            pct = int(n_done * 100 / n_total) if n_total else 100
+            prog.update(phase="write", progress=pct, n_done=n_done, n_total=n_total)
 
         if t0 is None:
             log_fp.write("# (empty or unreadable file)\n")
@@ -162,21 +356,32 @@ def dump_rlog(path, out_dir, fps=10.0):
 
     video_ok = sink.close()
     if n_img and not video_ok and sink.cv2 is not None and sink.n == 0:
-        print("[dump] no decodable JPEG frames; skip video", file=sys.stderr)
+        prog.log("no decodable JPEG frames; skip video")
 
-    return {
+    info = {
         "n_log": n_log,
         "n_plot": n_plot,
         "n_img": n_img,
         "video": video_ok,
         "out_dir": str(out),
+        "fps": used_fps,
     }
+    vid = "images.mp4" if video_ok else "(no video)"
+    prog.update(phase="done", progress=100, n_done=n_done, n_total=n_total,
+                fps=used_fps, force=True)
+    prog.log(
+        f"{out}  log={n_log} plot={n_plot} img={n_img} {vid} fps={used_fps:g}"
+    )
+    return info
 
 
-def dump_rlog_to_path(rlog_path, output=None, fps=10.0):
-    """CLI helper. output=None → <stem>_dump/ next to the rlog.
+def dump_rlog_to_path(rlog_path, output=None, fps=None):
+    """命令行入口。``output=None`` 时写到 rlog 旁的 ``<stem>_dump/``。
 
-    Returns exit code 0/1.
+    @param rlog_path: `.rlog` 路径。
+    @param output: 输出目录；空则用默认旁路目录。
+    @param fps: 显式帧率；``None`` 表示自动检测。
+    @return: 退出码 0/1。
     """
     src = Path(rlog_path).expanduser().resolve()
     if not src.is_file():
@@ -188,16 +393,11 @@ def dump_rlog_to_path(rlog_path, output=None, fps=10.0):
     else:
         out_dir = Path(output).expanduser()
 
+    reporter = _CliReporter()
     try:
-        info = dump_rlog(src, out_dir, fps=fps)
+        dump_rlog(src, out_dir, fps=fps, on_event=reporter)
     except OSError as e:
+        reporter._end_bar()
         print(f"[dump] failed: {e}", file=sys.stderr)
         return 1
-
-    vid = "images.mp4" if info["video"] else "(no video)"
-    print(
-        f"[dump] {info['out_dir']}  "
-        f"log={info['n_log']} plot={info['n_plot']} img={info['n_img']} {vid}",
-        file=sys.stderr,
-    )
     return 0
