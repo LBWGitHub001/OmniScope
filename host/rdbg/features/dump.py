@@ -7,7 +7,7 @@ import threading
 import uuid
 from pathlib import Path
 
-from ..log.dump import dump_rlog
+from ..log.dump import dump_rlog, inspect_rlog
 from .base import Feature, json_body, send_json
 
 _MAX_LOGS = 200
@@ -51,6 +51,7 @@ class DumpFeature(Feature):
         p = getattr(self, "api_prefix", "/api/dump")
         shell.route(p + "/run", self._handle_run, methods=("POST",))
         shell.route(p + "/upload", self._handle_upload, methods=("POST",))
+        shell.route(p + "/inspect", self._handle_inspect)
         shell.route(p + "/jobs/", self._handle_job, prefix=True)
 
     def on_start(self, config):
@@ -179,6 +180,25 @@ class DumpFeature(Feature):
         dest = dest_dir / f"{uuid.uuid4().hex[:8]}_{name}"
         dest.write_bytes(raw)
         send_json(handler, {"ok": True, "path": str(dest)})
+
+    def _handle_inspect(self, handler):
+        """扫描 rlog 结构供导入阶段识别卡使用，不读 JPEG。"""
+        raw = (handler.query.get("path") or [""])[0]
+        if not raw:
+            send_json(handler, {"ok": False, "error": "path required"}, code=400)
+            return
+        try:
+            info = inspect_rlog(raw)
+        except FileNotFoundError as e:
+            send_json(handler, {"ok": False, "error": f"not found: {e}"}, code=404)
+            return
+        except ValueError as e:
+            send_json(handler, {"ok": False, "error": str(e)}, code=400)
+            return
+        except OSError as e:
+            send_json(handler, {"ok": False, "error": str(e)}, code=400)
+            return
+        send_json(handler, info)
 
     def _handle_job(self, handler):
         parts = handler.route_path.strip("/").split("/")

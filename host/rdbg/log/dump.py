@@ -3,11 +3,12 @@
 from __future__ import annotations
 
 import json
+import struct
 import sys
 import time
 from pathlib import Path
 
-from .rlog import iter_record_locs, iter_records
+from .rlog import MAGIC_V1, MAGIC_V2, iter_record_locs, iter_records
 
 # 与记录端 kImgSaveFps 一致；扫描不到有效间隔时用它。
 _DEFAULT_FPS = 30.0
@@ -62,6 +63,62 @@ def fps_from_image_ts(img_ts):
     fps = 1e9 / median_dt
     fps = max(_FPS_MIN, min(_FPS_MAX, fps))
     return round(fps, 2), median_dt
+
+
+def inspect_rlog(path):
+    """扫描 .rlog 结构，不读 JPEG 正文。
+
+    @param path: `.rlog` 路径。
+    @return: 含 format / 计数 / 估 fps 的 dict。
+    @raises FileNotFoundError: 文件不存在。
+    @raises ValueError: 过短或魔数错误。
+    """
+    p = Path(path).expanduser()
+    if not p.is_file():
+        raise FileNotFoundError(str(p))
+    size = int(p.stat().st_size)
+    with p.open("rb") as fp:
+        hdr = fp.read(4)
+    if len(hdr) < 4:
+        raise ValueError("too short")
+    magic = struct.unpack("<I", hdr)[0]
+    if magic == MAGIC_V1:
+        version, fmt = "v1", "RLOG"
+    elif magic == MAGIC_V2:
+        version, fmt = "v2", "RLG2"
+    else:
+        raise ValueError(f"bad magic 0x{magic:08x}")
+
+    n_json = n_img = 0
+    img_ts = []
+    sender = ""
+    for loc in iter_record_locs(p):
+        if loc.get("kind") == "img":
+            n_img += 1
+            img_ts.append(int(loc.get("ts") or 0))
+            if not sender:
+                frm = (loc.get("meta") or {}).get("_from")
+                if isinstance(frm, str) and frm:
+                    sender = frm
+        else:
+            n_json += 1
+    fps, median_dt = fps_from_image_ts(img_ts)
+    median_dt_ms = (median_dt / 1e6) if median_dt else None
+    return {
+        "ok": True,
+        "path": str(p.resolve()),
+        "name": p.name,
+        "size": size,
+        "magic": magic,
+        "version": version,
+        "format": fmt,
+        "n_json": n_json,
+        "n_img": n_img,
+        "n_total": n_json + n_img,
+        "sender": sender,
+        "fps": fps,
+        "median_dt_ms": median_dt_ms,
+    }
 
 
 def fps_series_from_image_ts(img_ts):
