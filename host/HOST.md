@@ -1,6 +1,6 @@
 # Remote Debugger — Host 端
 
-调试 PC 上的统一门户：一个进程挂载 Watch / Calibrate / Replay / Dump / Netcheck。  
+调试 PC 上的统一门户：一个进程挂载 Watch / Calibrate / Replay / Dump / Netcheck / SWD / Serial / Export。种类以 `rdbg.features.registry.KINDS` 为准。  
 Unix 入口经 `_env.sh` 自动使用 `host/.venv`（离线无 venv 则回退系统 Python）。  
 dump 导出视频优先 `imageio-ffmpeg`（venv 内 ffmpeg），否则 `opencv-python-headless`（均在 `requirements.txt`）。
 
@@ -40,7 +40,7 @@ host/
   ui/                      Vite + React + TS 源码
   rdbg/
     apps/hub_app.py        Hub 生命周期
-    features/              Feature 插件（watch/calibrate/replay/dump/netcheck）
+    features/              Feature 插件，登记在 registry.KINDS
     static_ui/             门户前端构建产物
   HOST.md / DESIGN.md / PROTOCOL.md
 ```

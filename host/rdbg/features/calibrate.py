@@ -1,4 +1,4 @@
-"""Calibrate feature — original calibrate.html UI on the hub."""
+"""Calibrate feature — React page on the hub. /calibrate.html remains for old bookmarks."""
 
 from __future__ import annotations
 

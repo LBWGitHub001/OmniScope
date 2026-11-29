@@ -16,7 +16,8 @@ host/
     apps/hub_app.py        单进程 HTTP + FeatureRegistry
     features/              Feature 插件（独立线程生命周期）
       base.py / fleet_bound.py / registry.py
-      watch.py / calibrate.py / replay.py / dump.py / netcheck.py
+      registry.py 的 KINDS：watch / calibrate / replay / dump /
+        netcheck / swd / serial / export
     calib_cmds.py          标定命令共用（feature + legacy app）
     util.py                parse_stream_list / sse_state
     static_ui/             ui 构建产物（SPA）
@@ -34,7 +35,7 @@ flowchart LR
 ### 扩展新功能
 
 1. **后端**：`features/foo.py` 继承 `Feature`（或需要绑车时继承 `FleetBoundFeature`），`attach` 里用 `self.api_prefix` 注册路由；把类加进 `features/registry.py` 的 `KINDS`。
-2. **前端**：`ui/src/features/foo/FooPage.tsx` + 在 `ui/src/features/registry.ts` 追加一项。页面里用 `useInstance().base` 调本实例 API。标定例外：沿用 `static/calibrate.html`，由 `Feature.ui_path` 指向。
+2. **前端**：`ui/src/features/foo/FooPage.tsx` + 在 `ui/src/features/registry.ts` 追加一项。页面里用 `useInstance().base` 调本实例 API。首页标定打开 React 的 `CalibratePage`。Hub 仍挂着旧地址 `/calibrate.html`（`static/calibrate.html`），给旧书签用，不是首页入口。
 3. `./host/ui/build.sh`，再 `./host/start.sh`。
 
 `FleetBoundFeature`：Watch / Calibrate 共用 fleet 绑定、`/events` SSE、`/bind`、`/select`、`/state`。子类用 `allow_rebind` / `default_img_streams` / `use_source_push_state` 区分行为。
@@ -106,7 +107,7 @@ Hub:
 ## 3. 怎么加能力
 
 新界面加在 `ui/src/features/`，并在 `registry.ts` 注册。不要再加独立 HTML。  
-例外：标定沿用已有 `static/calibrate.html` + `static/css/calibrate.css`，门户只负责开线程；首页点 Calibrate 打开 `/calibrate.html?i=<id>`。
+首页点 Calibrate 打开 React 页 `/i/<id>`。`hub_app.py` 仍把 `/calibrate.html` 指到 `static/calibrate.html`，只保留旧地址。
 
 ### 3.1 新数据源（仍可用于 Feature 内部）
 
@@ -286,9 +287,11 @@ dump_rlog_to_path(rlog_path, output=None, fps=None) -> exit_code
 ### 4.8 `rdbg.log.session`
 
 ```python
-load_session(path, max_bytes=1<<30) -> dict
-load_session_or_exit(path, max_bytes=...)  # 失败 SystemExit 1/2
+load_session(path, max_bytes=None) -> dict
+load_session_or_exit(path, max_bytes=None)  # 失败 SystemExit 1/2
 ```
+
+`max_bytes` 仍接受，但已经忽略，不再按它限制内存，也不会抛 `MemoryError`。整份读入只适合小日志。大文件用 `rdbg.log.window` 按块索引和解码。
 
 返回：
 
@@ -305,7 +308,7 @@ load_session_or_exit(path, max_bytes=...)  # 失败 SystemExit 1/2
 | `series` | dict | `name -> [[t, value], ...]` |
 | `fields` | list | 曲线名排序 |
 
-跳过：心跳 `hb`；键 `_from`/`ts`/`hb`/`level`/`msg` 不进曲线。超 `max_bytes` 抛 `MemoryError`。
+跳过：心跳 `hb`；键 `_from`/`ts`/`hb`/`level`/`msg` 不进曲线。
 
 ### 4.9 Source 契约 + 两个实现
 
