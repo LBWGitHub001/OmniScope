@@ -5,7 +5,7 @@ import socket
 import threading
 import time
 
-from .control import _udp
+from .socket import UdpSocket
 
 
 class PeerHub:
@@ -26,7 +26,7 @@ class PeerHub:
         self._last_sub = {}
 
     def start(self):
-        sock = _udp()
+        sock = UdpSocket(reuse_port=True)
         sock.bind(("0.0.0.0", self.peer_port))
         sock.settimeout(0.5)
         self._sock = sock

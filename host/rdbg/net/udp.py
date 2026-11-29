@@ -9,6 +9,7 @@ import threading
 import time
 
 from .image import IMG_FRAG_MARKER, IMG_MARKER, ImageFrag, LegacyImage
+from .socket import UdpSocket
 
 MAX_UDP = 65536
 FRAG_TIMEOUT_S = 0.5
@@ -156,8 +157,7 @@ class UdpBackend:
     def start(self, port, sender_name="default"):
         with self._lock:
             self._stop_locked()
-            sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-            sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            sock = UdpSocket()
             try:
                 sock.bind(("0.0.0.0", int(port)))
             except OSError as e:
@@ -283,7 +283,7 @@ class UdpBackend:
         })
 
     def _handle_frag(self, data):
-        frm = _parse_from_frag(data)
+        frm = ImageFrag.sender(data)
         if frm:
             self._last_from = frm
         got = self._frags.push(data)
