@@ -281,7 +281,7 @@ dump_rlog(path, out_dir, fps=None, on_event=None) -> dict
 dump_rlog_to_path(rlog_path, output=None, fps=None) -> exit_code
 ```
 
-输出目录内：`log.txt`、`plot.txt`（行格式 `[t][LOG|PLOT]-----...`），以及按时间序合成的 `images.mp4`（需 OpenCV）。相对时间相对文件首条 `ts`。`fps=None` 时用图像时间戳中位间隔估帧率（失败回落 30）。`on_event` 收到 `phase` / `progress` / `log` 快照。
+输出目录内：`log.txt`、`plot.txt`（行格式 `[t][LOG|PLOT]-----...`），以及按时间序合成的 `images.mp4`（需 OpenCV）。相对时间相对文件首条 `ts`。`fps=None` 时用图像时间戳中位间隔估帧率（失败回落 30）。`on_event` 收到 `phase` / `progress` / `log` 以及计数、`fps_series`、`files`、节流后的当前帧 `jpeg`。
 
 ### 4.8 `rdbg.log.session`
 

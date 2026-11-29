@@ -15,6 +15,8 @@ _FPS_MIN = 1.0
 _FPS_MAX = 120.0
 _PROGRESS_INTERVAL_S = 0.2
 _BAR_WIDTH = 24
+_FPS_SERIES_MAX = 200
+_FILE_NAMES = ("log.txt", "plot.txt", "images.mp4")
 
 
 def _rel_t(ts, t0):
@@ -62,6 +64,78 @@ def fps_from_image_ts(img_ts):
     return round(fps, 2), median_dt
 
 
+def fps_series_from_image_ts(img_ts):
+    """把相邻图像间隔折成 ``{t, fps}`` 序列，过长则均匀下采样。
+
+    @param img_ts: 按文件顺序的图像 ``ts``（纳秒）。
+    @return: 最多 ``_FPS_SERIES_MAX`` 个点；不足两帧则为空列表。
+    """
+    if len(img_ts) < 2:
+        return []
+    t0 = int(img_ts[0])
+    points = []
+    for prev, cur in zip(img_ts, img_ts[1:]):
+        dt = int(cur) - int(prev)
+        if dt <= 0:
+            continue
+        fps = 1e9 / dt
+        fps = max(_FPS_MIN, min(_FPS_MAX, fps))
+        points.append({
+            "t": round((int(cur) - t0) / 1e9, 4),
+            "fps": round(fps, 2),
+        })
+    if len(points) <= _FPS_SERIES_MAX:
+        return points
+    step = (len(points) - 1) / float(_FPS_SERIES_MAX - 1)
+    picked = []
+    for i in range(_FPS_SERIES_MAX):
+        picked.append(points[int(round(i * step))])
+    return picked
+
+
+def _file_bytes(path):
+    try:
+        if path.is_file():
+            return int(path.stat().st_size)
+    except OSError:
+        pass
+    return 0
+
+
+def files_snapshot(out_dir, phase, video_ok=None, n_img_total=0, sink_failed=False):
+    """三个输出文件的等待/生成中/完成/跳过状态。
+
+    @param out_dir: 输出目录。
+    @param phase: ``scan`` / ``write`` / ``done``。
+    @param video_ok: 写出结束后视频是否成功；进行中为 ``None``。
+    @param n_img_total: 扫描到的图像条数。
+    @param sink_failed: VideoWriter / OpenCV 已失败。
+    @return: 文件名到 ``{state, bytes}``。
+    """
+    out = Path(out_dir)
+    result = {}
+    for name in _FILE_NAMES:
+        path = out / name
+        nbytes = _file_bytes(path)
+        if phase == "scan":
+            state = "waiting"
+        elif name == "images.mp4":
+            if video_ok is False or sink_failed or (phase == "done" and nbytes == 0):
+                state = "skipped"
+            elif video_ok is True or (phase == "done" and nbytes > 0):
+                state = "ready"
+            elif n_img_total <= 0:
+                state = "waiting"
+            else:
+                state = "writing"
+        elif phase == "done":
+            state = "ready" if nbytes > 0 else "skipped"
+        else:
+            state = "writing"
+        result[name] = {"state": state, "bytes": nbytes}
+    return result
+
+
 class _Progress:
     """把扫描/写出进度节流后交给 ``on_event``。"""
 
@@ -71,15 +145,35 @@ class _Progress:
         self.progress = 0
         self.n_done = 0
         self.n_total = 0
+        self.n_log = 0
+        self.n_plot = 0
+        self.n_img = 0
+        self.n_img_total = 0
+        self.n_err = 0
         self.fps = None
+        self.median_dt_ms = None
+        self.fps_series = []
+        self.frame_i = 0
+        self.t_rel = 0.0
+        self.files = {}
+        self.jpeg = None
         self._last = 0.0
 
     def log(self, msg):
         """立刻发出一条里程碑日志，并带上当前进度快照。"""
-        self._send(log=msg, force=True)
+        self._send(log=msg, force=True, with_jpeg=False)
+
+    def set_preview(self, jpeg, frame_i, t_rel):
+        """记下最近一帧 JPEG，随下一次节流进度发出。"""
+        if jpeg:
+            self.jpeg = jpeg
+        self.frame_i = int(frame_i)
+        self.t_rel = float(t_rel)
 
     def update(self, *, phase=None, progress=None, n_done=None, n_total=None,
-               fps=None, force=False):
+               fps=None, n_log=None, n_plot=None, n_img=None, n_img_total=None,
+               n_err=None, median_dt_ms=None, fps_series=None, files=None,
+               force=False):
         if phase is not None:
             self.phase = phase
         if progress is not None:
@@ -90,27 +184,55 @@ class _Progress:
             self.n_total = n_total
         if fps is not None:
             self.fps = fps
+        if n_log is not None:
+            self.n_log = n_log
+        if n_plot is not None:
+            self.n_plot = n_plot
+        if n_img is not None:
+            self.n_img = n_img
+        if n_img_total is not None:
+            self.n_img_total = n_img_total
+        if n_err is not None:
+            self.n_err = n_err
+        if median_dt_ms is not None:
+            self.median_dt_ms = median_dt_ms
+        if fps_series is not None:
+            self.fps_series = fps_series
+        if files is not None:
+            self.files = files
         self._send(force=force)
 
-    def snapshot(self, log=None):
+    def snapshot(self, log=None, with_jpeg=False):
         ev = {
             "phase": self.phase,
             "progress": self.progress,
             "n_done": self.n_done,
             "n_total": self.n_total,
+            "n_log": self.n_log,
+            "n_plot": self.n_plot,
+            "n_img": self.n_img,
+            "n_img_total": self.n_img_total,
+            "n_err": self.n_err,
             "fps": self.fps,
+            "median_dt_ms": self.median_dt_ms,
+            "fps_series": self.fps_series,
+            "frame_i": self.frame_i,
+            "t_rel": self.t_rel,
+            "files": self.files,
         }
         if log is not None:
             ev["log"] = log
+        if with_jpeg and self.jpeg:
+            ev["jpeg"] = self.jpeg
         return ev
 
-    def _send(self, log=None, force=False):
+    def _send(self, log=None, force=False, with_jpeg=True):
         now = time.monotonic()
         if not force and now - self._last < _PROGRESS_INTERVAL_S:
             return
         self._last = now
         if self.on_event is not None:
-            self.on_event(self.snapshot(log))
+            self.on_event(self.snapshot(log, with_jpeg=with_jpeg))
 
 
 class _CliReporter:
@@ -174,8 +296,13 @@ class _VideoSink:
             print(f"[dump] {msg}", file=sys.stderr)
 
     def add(self, jpeg):
+        """解码并写入一帧。
+
+        @param jpeg: JPEG 字节。
+        @return: ``True`` 已写入；``False`` 解码失败；``None`` 跳过。
+        """
         if self._failed or not jpeg:
-            return
+            return None
         if self.cv2 is None:
             try:
                 import cv2
@@ -187,14 +314,14 @@ class _VideoSink:
                     "opencv-python-headless)"
                 )
                 self._failed = True
-                return
+                return None
             self.cv2 = cv2
             self.np = np
 
         arr = self.np.frombuffer(jpeg, dtype=self.np.uint8)
         img = self.cv2.imdecode(arr, self.cv2.IMREAD_COLOR)
         if img is None:
-            return
+            return False
 
         if self.writer is None:
             h0, w0 = img.shape[:2]
@@ -207,7 +334,7 @@ class _VideoSink:
             if not writer.isOpened():
                 self._log(f"VideoWriter failed: {self.out_path}")
                 self._failed = True
-                return
+                return None
             self.writer = writer
             self.w0 = w0
             self.h0 = h0
@@ -221,6 +348,7 @@ class _VideoSink:
             img = canvas
         self.writer.write(img)
         self.n += 1
+        return True
 
     def close(self):
         if self.writer is not None:
@@ -288,21 +416,34 @@ def dump_rlog(path, out_dir, fps=None, on_event=None):
     prog = _Progress(on_event)
 
     n_total, img_ts = _scan_rlog(p, prog)
-    prog.log(f"records={n_total} images={len(img_ts)}")
+    n_img_total = len(img_ts)
+    series = fps_series_from_image_ts(img_ts)
+    prog.log(f"records={n_total} images={n_img_total}")
 
     override = fps is not None
     detected, median_dt = fps_from_image_ts(img_ts)
+    median_dt_ms = None
     if override:
         used_fps = float(fps)
         prog.log(f"fps={used_fps:g} (override)")
+        if median_dt:
+            median_dt_ms = median_dt / 1e6
     elif detected is not None:
         used_fps = detected
-        dt_ms = median_dt / 1e6
-        prog.log(f"fps={used_fps:g} (median interval {dt_ms:.3f} ms)")
+        median_dt_ms = median_dt / 1e6
+        prog.log(f"fps={used_fps:g} (median interval {median_dt_ms:.3f} ms)")
     else:
         used_fps = _DEFAULT_FPS
         prog.log(f"fps={used_fps:g} (fallback; not enough image intervals)")
-    prog.update(fps=used_fps, force=True)
+    prog.update(
+        fps=used_fps,
+        n_total=n_total,
+        n_img_total=n_img_total,
+        median_dt_ms=median_dt_ms,
+        fps_series=series,
+        files=files_snapshot(out, "scan", n_img_total=n_img_total),
+        force=True,
+    )
 
     log_path = out / "log.txt"
     plot_path = out / "plot.txt"
@@ -310,10 +451,17 @@ def dump_rlog(path, out_dir, fps=None, on_event=None):
     sink = _VideoSink(video_path, used_fps, on_log=prog.log)
 
     t0 = None
-    n_log = n_plot = n_img = 0
+    n_log = n_plot = n_img = n_err = 0
     n_done = 0
 
-    prog.update(phase="write", progress=0, n_done=0, n_total=n_total, force=True)
+    prog.update(
+        phase="write",
+        progress=0,
+        n_done=0,
+        n_total=n_total,
+        files=files_snapshot(out, "write", n_img_total=n_img_total),
+        force=True,
+    )
     prog.log("write log.txt / plot.txt / images.mp4")
 
     with log_path.open("w", encoding="utf-8") as log_fp, \
@@ -333,7 +481,12 @@ def dump_rlog(path, out_dir, fps=None, on_event=None):
 
             if kind == "img":
                 n_img += 1
-                sink.add(rec.get("jpeg") or b"")
+                jpeg = rec.get("jpeg") or b""
+                wrote = sink.add(jpeg)
+                if wrote is False:
+                    n_err += 1
+                if jpeg:
+                    prog.set_preview(jpeg, n_img, t_rel)
             else:
                 obj = rec.get("obj") or {}
                 if _is_log(obj):
@@ -348,7 +501,21 @@ def dump_rlog(path, out_dir, fps=None, on_event=None):
 
             n_done += 1
             pct = int(n_done * 100 / n_total) if n_total else 100
-            prog.update(phase="write", progress=pct, n_done=n_done, n_total=n_total)
+            prog.update(
+                phase="write",
+                progress=pct,
+                n_done=n_done,
+                n_total=n_total,
+                n_log=n_log,
+                n_plot=n_plot,
+                n_img=n_img,
+                n_err=n_err,
+                files=files_snapshot(
+                    out, "write",
+                    n_img_total=n_img_total,
+                    sink_failed=sink._failed,
+                ),
+            )
 
         if t0 is None:
             log_fp.write("# (empty or unreadable file)\n")
@@ -358,17 +525,37 @@ def dump_rlog(path, out_dir, fps=None, on_event=None):
     if n_img and not video_ok and sink.cv2 is not None and sink.n == 0:
         prog.log("no decodable JPEG frames; skip video")
 
+    files = files_snapshot(
+        out, "done", video_ok=video_ok, n_img_total=n_img_total,
+        sink_failed=sink._failed,
+    )
     info = {
         "n_log": n_log,
         "n_plot": n_plot,
         "n_img": n_img,
+        "n_err": n_err,
+        "n_total": n_total,
         "video": video_ok,
         "out_dir": str(out),
         "fps": used_fps,
+        "median_dt_ms": median_dt_ms,
+        "fps_series": series,
+        "files": files,
     }
     vid = "images.mp4" if video_ok else "(no video)"
-    prog.update(phase="done", progress=100, n_done=n_done, n_total=n_total,
-                fps=used_fps, force=True)
+    prog.update(
+        phase="done",
+        progress=100,
+        n_done=n_done,
+        n_total=n_total,
+        n_log=n_log,
+        n_plot=n_plot,
+        n_img=n_img,
+        n_err=n_err,
+        fps=used_fps,
+        files=files,
+        force=True,
+    )
     prog.log(
         f"{out}  log={n_log} plot={n_plot} img={n_img} {vid} fps={used_fps:g}"
     )
