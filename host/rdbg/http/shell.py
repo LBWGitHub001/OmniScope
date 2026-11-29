@@ -33,6 +33,28 @@ class Shell:
                 self._exact[(method, path)] = fn
         self._prefixes.sort(key=lambda item: len(item[1]), reverse=True)
 
+    def unroute(self, prefix):
+        """卸掉某个实例前缀下的精确路由和前缀路由。
+
+        只匹配 ``prefix`` 本身或以 ``prefix/`` 开头的路径，避免误删更长的实例 id。
+
+        @param prefix: 例如 ``/api/i/<id>``。
+        """
+        prefix = (prefix or "").rstrip("/")
+        if not prefix:
+            return
+        boundary = prefix + "/"
+        dead = [
+            key for key in self._exact
+            if key[1] == prefix or key[1].startswith(boundary)
+        ]
+        for key in dead:
+            del self._exact[key]
+        self._prefixes = [
+            item for item in self._prefixes
+            if not (item[1] == prefix or item[1].startswith(boundary))
+        ]
+
     def sse_route(self, path="/events", on_connect=None):
         def _events(handler):
             write_sse(handler, self.sse, on_connect=on_connect)

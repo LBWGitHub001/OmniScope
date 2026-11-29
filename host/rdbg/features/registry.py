@@ -39,12 +39,19 @@ class FeatureRegistry:
         shell.route("/api/instances/", self._handle_instance, methods=("GET", "POST"), prefix=True)
 
     def stop_all(self):
-        for inst in list(self._instances.values()):
+        for iid, inst in list(self._instances.items()):
             try:
                 inst.stop()
             except Exception:
                 pass
-        self._instances.clear()
+            self._forget(iid, inst)
+
+    def _forget(self, iid, feat):
+        """卸掉实例路由，再从实例表移除。"""
+        prefix = getattr(feat, "api_prefix", "") or ""
+        if self._shell is not None and prefix:
+            self._shell.unroute(prefix)
+        self._instances.pop(iid, None)
 
     def open(self, kind, config=None):
         cls = KINDS.get(kind)
@@ -118,11 +125,12 @@ class FeatureRegistry:
             return
         if action == "stop" and method == "POST":
             feat.stop()
+            state = feat.status().get("state", "")
             qs = handler.query.get("forget") if handler.query else None
             forget = qs[0] if isinstance(qs, list) and qs else qs
             if forget == "1":
-                self._instances.pop(iid, None)
-            send_json(handler, {"ok": True, "id": iid, "state": "idle"})
+                self._forget(iid, feat)
+            send_json(handler, {"ok": True, "id": iid, "state": state or "idle"})
             return
         if action == "start" and method == "POST":
             feat.start(json_body(handler))
