@@ -77,21 +77,25 @@ class Feature(ABC):
             self._thread.start()
 
     def stop(self, timeout=5.0):
+        """请求功能线程退出，并等到它自己完成清理。
+
+        ``on_stop`` 只在功能线程的 ``finally`` 里调用一次。
+        等待超时后状态保持 ``stopping``，线程引用保留，不把实例标成已停止。
+
+        @param timeout: 最长等待秒数。
+        """
         with self._lock:
-            if self._state in ("idle", "stopping"):
-                self._state = "idle"
+            if self._state == "idle":
                 return
-            self._state = "stopping"
             self._stop.set()
+            if self._state not in ("stopping", "error"):
+                self._state = "stopping"
             t = self._thread
-        if t and t.is_alive():
+        if t is not None and t.is_alive():
             t.join(timeout=timeout)
-        try:
-            self.on_stop()
-        except Exception as e:
-            with self._lock:
-                self._error = str(e)
         with self._lock:
+            if t is not None and t.is_alive():
+                return
             self._state = "idle"
             self._thread = None
 
@@ -108,8 +112,10 @@ class Feature(ABC):
         finally:
             try:
                 self.on_stop()
-            except Exception:
-                pass
+            except Exception as e:
+                with self._lock:
+                    if not self._error:
+                        self._error = str(e)
             with self._lock:
                 if self._state != "error":
                     self._state = "idle"
@@ -119,7 +125,7 @@ class Feature(ABC):
         """Called once in the feature thread before run()."""
 
     def on_stop(self):
-        """Cleanup; may be called from stop() or after run() exits."""
+        """功能线程退出时清理一次。不要从 ``stop()`` 再调。"""
 
     @abstractmethod
     def run(self, stop_event: threading.Event):
