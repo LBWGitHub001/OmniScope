@@ -308,7 +308,7 @@ load_session(path, max_bytes=None) -> dict
 load_session_or_exit(path, max_bytes=None)  # 失败 SystemExit 1/2
 ```
 
-`max_bytes` 仍接受，但已经忽略，不再按它限制内存，也不会抛 `MemoryError`。整份读入只适合小日志。大文件用 `rdbg.log.window` 按块索引和解码。
+`max_bytes` 仍接受，但已经忽略，不再按它限制内存，也不会抛 `MemoryError`。整份读入只适合小日志。大文件用 `rdbg.log.window`：索引在 `window_index`，解码在 `window_decode`，`ChunkedReplay` 缓存仍从 `window` 导出。
 
 返回：
 
