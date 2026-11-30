@@ -52,6 +52,11 @@ class LiveSource:
         self._last_alive = {}
         self._lost_since = {}
         self._last_senders = []
+        # 各 SSE 页订阅的图像路名。车上只在收到 img_subscribe 后才 UDP 发 JPEG。
+        self._img_by_key = {}
+        self._last_img_sub = 0.0
+        if self._target:
+            self._selected = self._target
 
     def robot_info(self, name):
         """返回某车当前地址的副本。
@@ -62,10 +67,6 @@ class LiveSource:
         with self._lock:
             info = self.robots.get(name)
             return dict(info) if info else {}
-        self._img_by_key = {}
-        self._last_img_sub = 0.0
-        if self._target:
-            self._selected = self._target
 
     def attach(self, shell):
         self.shell = shell
