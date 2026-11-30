@@ -1,5 +1,6 @@
 # Optional host deps (dump → video). watch/replay stay stdlib-only.
 opencv-python-headless>=4.5
 imageio-ffmpeg>=0.4
-# XML → ONNX 只靠本仓库解析器，再交给 TensorRT。不需要 OpenVINO。
 onnx>=1.14
+# ONNX ↔ OpenVINO IR 需要额外安装：pip install openvino
+# 导出 TensorRT engine 仍用本机 trtexec / omniscope_engine。

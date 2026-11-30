@@ -1,6 +1,8 @@
-"""OpenVINO IR (.xml + .bin) → ONNX，供 TensorRT 建 engine。
+"""OpenVINO IR (.xml + .bin) → ONNX 的旧解析器。
 
-直接解析 IR v11 的 XML 和权重 bin，不导入 openvino，NX 上也能转。
+直接解析 IR v11 的 XML 和权重 bin，不导入 openvino。会把 Swish 等拆成多个
+ONNX 节点。Export 已改为 ``ov_to_onnx`` 的严格一一对应路径；本模块保留但不被
+导出调用。
 """
 
 from __future__ import annotations
