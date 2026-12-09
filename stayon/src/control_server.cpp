@@ -116,6 +116,7 @@ bool ControlServer::Start()
     error_ = errorString();
     return false;
   }
+  core_->Log(QStringLiteral("TLS 控制口 :%1").arg(core_->config()->api_port()));
   return true;
 }
 
@@ -168,10 +169,15 @@ void ControlServer::Handle(QSslSocket * sock, const QByteArray & raw)
   QByteArray resp;
   if (!ParseHttp(raw, &method, &path, &body, &auth)) {
     resp = Http(400, JsonMsg(QStringLiteral("坏请求")));
+    core_->Log(QStringLiteral("TLS 坏请求 ← ") + sock->peerAddress().toString());
   } else {
     const bool authed = BearerOk(auth, core_->config()->token());
     resp = Route(method, path, body, authed, &status);
     resp = Http(status, resp);
+    core_->Log(QStringLiteral("%1 %2 → %3 ← %4")
+                   .arg(QString::fromLatin1(method), path)
+                   .arg(status)
+                   .arg(sock->peerAddress().toString()));
   }
   sock->write(resp);
   sock->flush();

@@ -13,6 +13,7 @@ include(GNUInstallDirs)
 add_executable(stayon
     src/main.cpp
     src/app.cpp
+    src/cli.cpp
     src/config.cpp
     src/control_server.cpp
     src/core.cpp
@@ -20,6 +21,7 @@ add_executable(stayon
     src/recipes.cpp
     src/settings_window.cpp
     include/stayon/app.hpp
+    include/stayon/cli.hpp
     include/stayon/config.hpp
     include/stayon/control_server.hpp
     include/stayon/core.hpp

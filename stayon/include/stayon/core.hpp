@@ -40,10 +40,14 @@ public:
 
   bool SetMachine(const QString & name, QString * error = nullptr);
 
+  /// 写一行设置窗日志。带上本地时分秒。
+  void Log(const QString & text);
+
 signals:
   void modeChanged(stayon::Mode mode);
   void configChanged();
   void jobsChanged();
+  void logLine(const QString & line);
 
 private slots:
   void OnIdleTick();

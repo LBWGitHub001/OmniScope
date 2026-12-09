@@ -9,7 +9,9 @@
 #include <QLineEdit>
 #include <QListWidget>
 #include <QPixmap>
+#include <QPlainTextEdit>
 #include <QPushButton>
+#include <QTextCursor>
 #include <QVBoxLayout>
 
 namespace stayon
@@ -20,7 +22,7 @@ SettingsWindow::SettingsWindow(Core * core, QWidget * parent)
 {
   setWindowTitle(QStringLiteral("Stayon"));
   setWindowIcon(QIcon(QStringLiteral(":/stayon/logo.png")));
-  setMinimumSize(420, 480);
+  setMinimumSize(900, 520);
   setStyleSheet(QStringLiteral(
       "QWidget { background: #111318; color: #e8eef8; font-size: 14px; }"
       "QLineEdit { background: #1c212c; border: 1px solid #2c3545; "
@@ -28,24 +30,27 @@ SettingsWindow::SettingsWindow(Core * core, QWidget * parent)
       "QPushButton { background: #1e4fd8; color: white; border: none; "
       "padding: 8px 14px; border-radius: 4px; }"
       "QPushButton#sleep { background: #5a3a12; }"
-      "QListWidget { background: #1c212c; border: 1px solid #2c3545; }"));
+      "QListWidget, QPlainTextEdit { background: #1c212c; "
+      "border: 1px solid #2c3545; }"
+      "QPlainTextEdit { font-family: monospace; font-size: 12px; }"));
 
-  auto * root = new QVBoxLayout(this);
+  auto * root = new QHBoxLayout(this);
+  auto * left = new QVBoxLayout;
   logo_ = new QLabel;
   logo_->setAlignment(Qt::AlignCenter);
   logo_->setFixedHeight(96);
-  root->addWidget(logo_);
+  left->addWidget(logo_);
 
   mode_ = new QLabel;
   mode_->setAlignment(Qt::AlignCenter);
-  root->addWidget(mode_);
+  left->addWidget(mode_);
 
-  root->addWidget(new QLabel(QStringLiteral("机器名")));
+  left->addWidget(new QLabel(QStringLiteral("机器名")));
   machine_ = new QLineEdit;
-  root->addWidget(machine_);
+  left->addWidget(machine_);
   auto * save = new QPushButton(QStringLiteral("保存名称"));
   connect(save, &QPushButton::clicked, this, &SettingsWindow::OnSaveMachine);
-  root->addWidget(save);
+  left->addWidget(save);
 
   auto * row = new QHBoxLayout;
   auto * wake = new QPushButton(QStringLiteral("唤起"));
@@ -55,20 +60,33 @@ SettingsWindow::SettingsWindow(Core * core, QWidget * parent)
   connect(sleep, &QPushButton::clicked, this, &SettingsWindow::OnSleep);
   row->addWidget(wake);
   row->addWidget(sleep);
-  root->addLayout(row);
+  left->addLayout(row);
 
-  root->addWidget(new QLabel(QStringLiteral("控制 token")));
+  left->addWidget(new QLabel(QStringLiteral("控制 token")));
   token_ = new QLineEdit;
   token_->setReadOnly(true);
-  root->addWidget(token_);
+  left->addWidget(token_);
 
-  root->addWidget(new QLabel(QStringLiteral("配方")));
+  left->addWidget(new QLabel(QStringLiteral("配方")));
   recipes_ = new QListWidget;
-  root->addWidget(recipes_, 1);
+  left->addWidget(recipes_, 1);
+  left->setStretchFactor(recipes_, 1);
+
+  auto * right = new QVBoxLayout;
+  right->addWidget(new QLabel(QStringLiteral("日志")));
+  log_ = new QPlainTextEdit;
+  log_->setReadOnly(true);
+  log_->setMaximumBlockCount(500);
+  log_->setPlaceholderText(QStringLiteral("运行日志"));
+  right->addWidget(log_, 1);
+
+  root->addLayout(left, 2);
+  root->addLayout(right, 3);
 
   connect(core_, &Core::modeChanged, this, &SettingsWindow::Refresh);
   connect(core_, &Core::configChanged, this, &SettingsWindow::Refresh);
   connect(core_, &Core::jobsChanged, this, &SettingsWindow::Refresh);
+  connect(core_, &Core::logLine, this, &SettingsWindow::OnLogLine);
   Refresh();
 }
 
@@ -110,5 +128,11 @@ void SettingsWindow::OnSaveMachine()
 void SettingsWindow::OnWake() { core_->Wake(); }
 
 void SettingsWindow::OnSleep() { core_->Sleep(); }
+
+void SettingsWindow::OnLogLine(const QString & line)
+{
+  log_->appendPlainText(line);
+  log_->moveCursor(QTextCursor::End);
+}
 
 }  // namespace stayon

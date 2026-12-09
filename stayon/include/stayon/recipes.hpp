@@ -39,6 +39,7 @@ public:
 
 signals:
   void jobsChanged();
+  void logMessage(const QString & text);
 
 private:
   struct Job

@@ -98,6 +98,7 @@ bool Recipes::Start(const QString & id, QString * error)
   job.spec = spec;
   job.proc = proc;
   jobs_.insert(id, job);
+  emit logMessage(QStringLiteral("配方启动 %1 pid=%2").arg(id).arg(proc->processId()));
   emit jobsChanged();
   return true;
 }
@@ -112,6 +113,7 @@ bool Recipes::Stop(const QString & id, QString * error)
   KillGroup(job->proc);
   job->proc->deleteLater();
   job->proc = nullptr;
+  emit logMessage(QStringLiteral("配方停止 %1").arg(id));
   emit jobsChanged();
   return true;
 }
@@ -129,13 +131,16 @@ bool Recipes::Restart(const QString & id, QString * error)
 
 void Recipes::StopAll()
 {
+  bool any = false;
   for (auto it = jobs_.begin(); it != jobs_.end(); ++it) {
     if (it->proc) {
       KillGroup(it->proc);
       it->proc->deleteLater();
       it->proc = nullptr;
+      any = true;
     }
   }
+  if (any) emit logMessage(QStringLiteral("已停止全部配方"));
   emit jobsChanged();
 }
 

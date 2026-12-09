@@ -29,6 +29,7 @@ bool Presence::Start()
   timer_->setInterval(ms < 500 ? 2000 : ms);
   connect(timer_, &QTimer::timeout, this, &Presence::OnTick);
   timer_->start();
+  core_->Log(QStringLiteral("hello 已开始广播 :%1").arg(port));
   OnTick();
   return true;
 }
@@ -95,7 +96,10 @@ void Presence::OnReadyRead()
     const QJsonDocument doc = QJsonDocument::fromJson(buf, &err);
     if (!doc.isObject()) continue;
     const QString kind = doc.object().value("kind").toString();
-    if (kind == QLatin1String("stayon.who")) SendTo(from, port, MakeHello());
+    if (kind == QLatin1String("stayon.who")) {
+      SendTo(from, port, MakeHello());
+      core_->Log(QStringLiteral("应答 who ← ") + from.toString());
+    }
   }
 }
 
