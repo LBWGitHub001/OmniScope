@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Stayon
+Comment=NUC 机器值守：休眠 / 唤起与白名单配方
+Exec=stayon
+Icon=stayon
+Terminal=false
+Categories=System;Utility;
+StartupNotify=false
+X-GNOME-Autostart-enabled=true
+X-GNOME-UsesNotifications=true

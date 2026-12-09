@@ -1,0 +1,9 @@
+{
+  "machine": "nuc",
+  "hello_port": 16999,
+  "api_port": 16080,
+  "hello_hz": 0.5,
+  "session_idle_s": 300,
+  "token": "",
+  "recipes": []
+}

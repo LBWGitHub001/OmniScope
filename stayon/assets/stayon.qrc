@@ -1,0 +1,7 @@
+<RCC>
+    <qresource prefix="/stayon">
+        <file>logo.png</file>
+        <file>logo-sleep.png</file>
+        <file alias="stayon.json">../config/stayon.json</file>
+    </qresource>
+</RCC>
