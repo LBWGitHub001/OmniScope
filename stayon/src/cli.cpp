@@ -33,23 +33,90 @@ QTextStream & Err()
   return s;
 }
 
+/// 打印完整用法。无子命令、help、-h、--help 以及未知命令都会走到这里。
 void PrintHelp()
 {
   Out() << QStringLiteral(
-      "stayon-host — Stayon 联调客户端\n"
-      "  stayon-host ls\n"
-      "  stayon-host status [name]\n"
-      "  stayon-host wake [name]\n"
-      "  stayon-host sleep [name]\n"
-      "  stayon-host recipe ls [name]\n"
-      "  stayon-host recipe start|stop|restart <id> [name]\n"
-      "  stayon-host config get [name]\n"
-      "  stayon-host config set-name <新名> [name]\n"
-      "  stayon-host help\n"
-      "\n"
-      "全局：[-m 名字或ip] [-t token] [--json]\n"
-      "token 也可来自 STAYON_TOKEN。自签证书不做校验。\n"
-      "车上托盘程序是 stayon-sliver。\n");
+      R"(stayon-host — Stayon 联调客户端（笔记本 / 本机）
+
+用法
+  stayon-host [--json] [-t <token>] [-m <名字或ip>] <命令> [参数...]
+
+车上跑的是 stayon-sliver（托盘、hello、TLS 控制口）。本机联调：
+先开 stayon-sliver，再在另一终端执行 stayon-host ls。
+
+全局选项
+  -m, --machine <名字或ip>
+      目标机器。可省略：网上只有一台时自动选中；多台必须指定。
+      认机器名、IPv4、localhost、127.0.0.1。写成 ip / localhost
+      时直接连 TLS，不再等 hello。
+  -t, --token <token>
+      Bearer token。wake / sleep / recipe / config 必填。
+      也可设环境变量 STAYON_TOKEN。
+      token 在车上设置窗，或 ~/.config/stayon/stayon.json。
+  --json
+      ls 打 JSON 数组；其它命令打 TLS 原始响应体。
+  -h, --help
+      打印本说明（与 help 相同）。无子命令时也打印，退出码 2。
+
+命令
+  ls
+      听 UDP :16999 上的 stayon.hello，列出机器名、ip、mode、
+      api 口。约等 4 秒。不需要 token。discover 是同义命令。
+
+  status [name]
+      GET /v1/status。公开精简状态，不需要 token。
+      name 可省略，规则同 -m。
+
+  wake [name]
+      POST /v1/mode/wake。把车上从休眠唤起。需要 token。
+
+  sleep [name]
+      POST /v1/mode/sleep。停掉本会话配方并休眠。需要 token。
+
+  recipe ls [name]
+      GET /v1/recipes。列出白名单配方。需要 token。
+  recipe start|stop|restart <id> [name]
+      POST /v1/recipes/<id>/<动作>。只接受配置里的配方 id。
+      需要 token。休眠态不能 start。
+
+  config get [name]
+      GET /v1/config。需要 token。
+  config set-name <新名> [name]
+      PUT /v1/config，改车上机器名（hello 里的 machine）。
+      需要 token。
+
+  help
+      打印本说明。退出码 0。
+
+发现与控制口
+  发现：UDP 255.255.255.255:16999，包 kind=stayon.hello /
+  stayon.who。车上还会把 hello 单播到 127.0.0.1；无外网卡时
+  宣告 ip 为 127.0.0.1。
+  控制：TCP TLS :16080。自签证书，本客户端不做校验。
+  与 OmniScope 的 15999 / 15000 无关。
+
+目标选择顺序
+  1. -m / --machine
+  2. 命令后的 [name]
+  3. 发现列表恰好一台（否则报错，要求 -m）
+
+例子
+  stayon-host ls
+  stayon-host status 127.0.0.1
+  stayon-host --json ls
+  stayon-host wake -m 127.0.0.1 -t <token>
+  stayon-host sleep -m nuc -t "$STAYON_TOKEN"
+  stayon-host recipe ls
+  stayon-host recipe start aim
+  stayon-host config get
+  stayon-host config set-name nuc-sentry
+
+退出码
+  0  成功
+  1  发现或连接失败
+  2  用法错误
+)");
 }
 
 bool IsLoopback(const QString & s)
