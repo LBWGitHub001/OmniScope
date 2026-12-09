@@ -56,7 +56,8 @@ QString Presence::LocalIpv4() const
       }
     }
   }
-  return QStringLiteral("0.0.0.0");
+  // 无外网卡时用回环，方便本机 stayon-host 联调。
+  return QStringLiteral("127.0.0.1");
 }
 
 QByteArray Presence::MakeHello() const
@@ -81,7 +82,10 @@ void Presence::SendTo(const QHostAddress & addr, quint16 port,
 
 void Presence::OnTick()
 {
-  SendTo(QHostAddress::Broadcast, core_->config()->hello_port(), MakeHello());
+  const QByteArray hello = MakeHello();
+  const quint16 port = core_->config()->hello_port();
+  SendTo(QHostAddress::Broadcast, port, hello);
+  SendTo(QHostAddress::LocalHost, port, hello);
 }
 
 void Presence::OnReadyRead()

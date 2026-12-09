@@ -10,10 +10,14 @@ find_package(Qt5 REQUIRED COMPONENTS Widgets Network)
 
 include(GNUInstallDirs)
 
-add_executable(stayon
-    src/main.cpp
+set(STAYON_COMMON_DEFINES
+    STAYON_VERSION="${PROJECT_VERSION}"
+    STAYON_DATADIR="${CMAKE_INSTALL_FULL_DATADIR}/stayon"
+)
+
+add_executable(stayon-sliver
+    src/sliver_main.cpp
     src/app.cpp
-    src/cli.cpp
     src/config.cpp
     src/control_server.cpp
     src/core.cpp
@@ -21,7 +25,6 @@ add_executable(stayon
     src/recipes.cpp
     src/settings_window.cpp
     include/stayon/app.hpp
-    include/stayon/cli.hpp
     include/stayon/config.hpp
     include/stayon/control_server.hpp
     include/stayon/core.hpp
@@ -31,19 +34,23 @@ add_executable(stayon
     assets/stayon.qrc
 )
 
-target_include_directories(stayon PRIVATE
+target_include_directories(stayon-sliver PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/include
 )
+target_compile_definitions(stayon-sliver PRIVATE ${STAYON_COMMON_DEFINES})
+target_link_libraries(stayon-sliver PRIVATE Qt5::Widgets Qt5::Network)
 
-target_compile_definitions(stayon PRIVATE
-    STAYON_VERSION="${PROJECT_VERSION}"
-    STAYON_DATADIR="${CMAKE_INSTALL_FULL_DATADIR}/stayon"
+add_executable(stayon-host
+    src/host_main.cpp
+    src/cli.cpp
+    include/stayon/cli.hpp
 )
 
-target_link_libraries(stayon PRIVATE
-    Qt5::Widgets
-    Qt5::Network
+target_include_directories(stayon-host PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/include
 )
+target_compile_definitions(stayon-host PRIVATE ${STAYON_COMMON_DEFINES})
+target_link_libraries(stayon-host PRIVATE Qt5::Network)
 
 configure_file(
     ${CMAKE_CURRENT_SOURCE_DIR}/assets/stayon.desktop.in
@@ -51,7 +58,7 @@ configure_file(
     @ONLY
 )
 
-install(TARGETS stayon
+install(TARGETS stayon-sliver stayon-host
     RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR}
 )
 

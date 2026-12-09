@@ -2,7 +2,7 @@
 Type=Application
 Name=Stayon
 Comment=NUC 机器值守：休眠 / 唤起与白名单配方
-Exec=stayon
+Exec=stayon-sliver
 Icon=stayon
 Terminal=false
 Categories=System;Utility;

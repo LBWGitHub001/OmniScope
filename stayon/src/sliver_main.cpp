@@ -1,23 +1,14 @@
 #include "stayon/app.hpp"
-#include "stayon/cli.hpp"
 
 #include <QApplication>
-#include <QCoreApplication>
 #include <QIcon>
 #include <QMessageBox>
 
 int main(int argc, char * argv[])
 {
-  if (argc > 1) {
-    QCoreApplication core(argc, argv);
-    core.setApplicationName(QStringLiteral("Stayon"));
-    core.setApplicationVersion(QStringLiteral(STAYON_VERSION));
-    return stayon::RunCli(core.arguments());
-  }
-
   QApplication qapp(argc, argv);
   qapp.setQuitOnLastWindowClosed(false);
-  qapp.setApplicationName(QStringLiteral("Stayon"));
+  qapp.setApplicationName(QStringLiteral("stayon-sliver"));
   qapp.setApplicationVersion(QStringLiteral(STAYON_VERSION));
   qapp.setOrganizationName(QStringLiteral("Stayon"));
   qapp.setWindowIcon(QIcon(QStringLiteral(":/stayon/logo.png")));
