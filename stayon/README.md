@@ -12,12 +12,19 @@
 ```bash
 cd stayon
 mkdir -p build && cd build
-cmake ..
+cmake ..                 # 默认 Release
 make -j
 sudo make install
 ```
 
 覆盖安装会换掉 prefix 里的两个二进制和图标，不会动 `~/.config/stayon/`。
+
+本机回环（hello 打 `127.0.0.1`、CLI 认 `localhost`）只在 Debug：
+
+```bash
+cmake -DCMAKE_BUILD_TYPE=Debug ..
+make -j
+```
 
 登录图形会话后 `stayon-sliver` 自启，默认休眠。配置在 `~/.config/stayon/stayon.json`。
 
@@ -25,8 +32,8 @@ sudo make install
 
 ```bash
 stayon-host ls
-stayon-host status 127.0.0.1
-stayon-host wake -m 127.0.0.1 -t <token>
+stayon-host status -m nuc
+stayon-host wake -m nuc -t <token>
 stayon-host sleep -m nuc -t "$STAYON_TOKEN"
 stayon-host recipe ls
 stayon-host recipe start aim
@@ -37,6 +44,6 @@ stayon-host help
 
 全局：`-m` 名字或 ip（可省略；多台必须指定）、`-t` / `STAYON_TOKEN`、`--json`。
 
-本机测试：先开 `stayon-sliver`，再 `stayon-host ls` 或 `stayon-host status 127.0.0.1`。hello 会额外打到回环。
+本机回环测试（仅 Debug）：先开 `stayon-sliver`，再 `stayon-host ls` 或 `stayon-host status 127.0.0.1`。
 
 发现口 UDP `16999`；控制口 TLS `16080`（自签证书不校验）。

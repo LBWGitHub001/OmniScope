@@ -1,6 +1,15 @@
 cmake_minimum_required(VERSION 3.16)
 project(stayon VERSION 0.1.0 LANGUAGES CXX)
 
+# Unix Makefiles 未指定时默认 Release。回环 hello 只跟 Debug 走，车上不要打 127.0.0.1。
+if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
+  set(CMAKE_BUILD_TYPE Release CACHE STRING
+      "构建类型。Debug 才打开本机回环 hello。" FORCE)
+  set_property(CACHE CMAKE_BUILD_TYPE PROPERTY STRINGS
+               Debug Release RelWithDebInfo MinSizeRel)
+endif()
+message(STATUS "Stayon CMAKE_BUILD_TYPE=${CMAKE_BUILD_TYPE}")
+
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_AUTOMOC ON)
@@ -13,6 +22,7 @@ include(GNUInstallDirs)
 set(STAYON_COMMON_DEFINES
     STAYON_VERSION="${PROJECT_VERSION}"
     STAYON_DATADIR="${CMAKE_INSTALL_FULL_DATADIR}/stayon"
+    $<$<CONFIG:Debug>:STAYON_LOOPBACK>
 )
 
 add_executable(stayon-sliver

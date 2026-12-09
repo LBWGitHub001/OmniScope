@@ -14,6 +14,7 @@ namespace stayon
 class Core;
 
 /// 0.5 Hz 局域网 hello，并应答 stayon.who。明文，不当控制面。
+/// Debug（`STAYON_LOOPBACK`）才会把 hello 单播到 127.0.0.1。
 class Presence : public QObject
 {
   Q_OBJECT

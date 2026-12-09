@@ -39,7 +39,7 @@ Stayon（stay-on）是装在 NUC 上的**一个桌面应用**：管这台机器�
 
 都在 `stayon-sliver` 进程内，外加显式 **Mode**。
 
-1. **Presence** — 周期广播 `stayon.hello` 并再发一份到 `127.0.0.1`，应答 `stayon.who`。无外网卡时 `ip` 为 `127.0.0.1`。
+1. **Presence** — 周期广播 `stayon.hello`，应答 `stayon.who`。`cmake` / `make` 默认 **Release**。**Debug** 才会把 hello 再发一份到 `127.0.0.1`，无外网卡时 `ip` 为 `127.0.0.1`；`stayon-host` 也只在 Debug 认 `localhost`。
 2. **Session** — Bearer token。休眠时远程只能申请唤起；唤起后才能碰配方。空闲超时关会话并收配方。
 3. **Recipes** — 配置里的白名单进程组。客户端只能点配方名。Stayon 不管程序内部协议。
 
@@ -79,10 +79,12 @@ hello 形状：
 ```bash
 cd stayon
 mkdir -p build && cd build
-cmake ..
+cmake ..                 # 默认 Release
 make -j
 sudo make install
 ```
+
+本机回环：`cmake -DCMAKE_BUILD_TYPE=Debug ..`。
 
 装出：`stayon-sliver`、`stayon-host`、图标、应用菜单、XDG Autostart、配置样例。
 
@@ -96,7 +98,7 @@ stayon-host [--json] [-t token] [-m 名字或ip] <命令>
 - `recipe ls|start|stop|restart`
 - `config get` / `config set-name <新名>`
 
-本机：`stayon-sliver` 开着时 `stayon-host ls`、`stayon-host status 127.0.0.1`。
+本机回环仅 Debug：`stayon-sliver` 开着时 `stayon-host ls`、`stayon-host status 127.0.0.1`。
 
 ## 明确不做（本目录）
 

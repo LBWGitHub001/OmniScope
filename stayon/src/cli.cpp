@@ -37,19 +37,18 @@ QTextStream & Err()
 void PrintHelp()
 {
   Out() << QStringLiteral(
-      R"(stayon-host — Stayon 联调客户端（笔记本 / 本机）
+      R"(stayon-host — Stayon 联调客户端（笔记本）
 
 用法
   stayon-host [--json] [-t <token>] [-m <名字或ip>] <命令> [参数...]
 
-车上跑的是 stayon-sliver（托盘、hello、TLS 控制口）。本机联调：
-先开 stayon-sliver，再在另一终端执行 stayon-host ls。
+车上跑的是 stayon-sliver（托盘、hello、TLS 控制口）。
+默认 cmake/make 是 Release，只走局域网广播。
 
 全局选项
   -m, --machine <名字或ip>
       目标机器。可省略：网上只有一台时自动选中；多台必须指定。
-      认机器名、IPv4、localhost、127.0.0.1。写成 ip / localhost
-      时直接连 TLS，不再等 hello。
+      认机器名或局域网 IPv4。写成 ip 时直接连 TLS，不再等 hello。
   -t, --token <token>
       Bearer token。wake / sleep / recipe / config 必填。
       也可设环境变量 STAYON_TOKEN。
@@ -91,8 +90,7 @@ void PrintHelp()
 
 发现与控制口
   发现：UDP 255.255.255.255:16999，包 kind=stayon.hello /
-  stayon.who。车上还会把 hello 单播到 127.0.0.1；无外网卡时
-  宣告 ip 为 127.0.0.1。
+  stayon.who。
   控制：TCP TLS :16080。自签证书，本客户端不做校验。
   与 OmniScope 的 15999 / 15000 无关。
 
@@ -103,9 +101,9 @@ void PrintHelp()
 
 例子
   stayon-host ls
-  stayon-host status 127.0.0.1
+  stayon-host status -m nuc
   stayon-host --json ls
-  stayon-host wake -m 127.0.0.1 -t <token>
+  stayon-host wake -m nuc -t <token>
   stayon-host sleep -m nuc -t "$STAYON_TOKEN"
   stayon-host recipe ls
   stayon-host recipe start aim
@@ -117,23 +115,47 @@ void PrintHelp()
   1  发现或连接失败
   2  用法错误
 )");
+#ifdef STAYON_LOOPBACK
+  Out() << QStringLiteral(
+      R"(
+本机构建（Debug）
+  cmake -DCMAKE_BUILD_TYPE=Debug ..
+  hello 会额外单播 127.0.0.1；无外网卡时宣告 ip 为 127.0.0.1。
+  stayon-host 认 localhost / 127.0.0.1。Release 没有这些。
+  例：先开 stayon-sliver，再 stayon-host ls
+      stayon-host status 127.0.0.1
+      stayon-host wake -m 127.0.0.1 -t <token>
+)");
+#endif
 }
 
-bool IsLoopback(const QString & s)
+/// 本机回环名或 127.0.0.0/8。Release 拒绝以此为联调目标。
+bool IsLoopbackTarget(const QString & s)
 {
-  return s == QLatin1String("localhost") || s == QLatin1String("127.0.0.1");
+  if (s.compare(QLatin1String("localhost"), Qt::CaseInsensitive) == 0) {
+    return true;
+  }
+  QHostAddress addr;
+  return addr.setAddress(s) && addr.isLoopback();
 }
 
+/// 可直接当 TLS 目标的 IPv4。Release 排除回环；Debug 才认 localhost。
 bool LooksLikeIpv4(const QString & s)
 {
-  if (IsLoopback(s)) return true;
+#ifdef STAYON_LOOPBACK
+  if (IsLoopbackTarget(s)) return true;
+#endif
   QHostAddress addr;
-  return addr.setAddress(s) && addr.protocol() == QAbstractSocket::IPv4Protocol;
+  return addr.setAddress(s) &&
+         addr.protocol() == QAbstractSocket::IPv4Protocol &&
+         !addr.isLoopback();
 }
 
 QString CanonicalIp(const QString & s)
 {
-  return s == QLatin1String("localhost") ? QStringLiteral("127.0.0.1") : s;
+  return s.compare(QLatin1String("localhost"), Qt::CaseInsensitive) == 0
+             ? QStringLiteral("127.0.0.1")
+             : s;
 }
 
 struct Hello
@@ -180,7 +202,9 @@ QList<Hello> Discover(int timeout_ms)
             QUdpSocket::ShareAddress | QUdpSocket::ReuseAddressHint);
   const QByteArray who = "{\"v\":1,\"kind\":\"stayon.who\"}";
   sock.writeDatagram(who, QHostAddress::Broadcast, kHelloPort);
+#ifdef STAYON_LOOPBACK
   sock.writeDatagram(who, QHostAddress::LocalHost, kHelloPort);
+#endif
 
   QHash<QString, Hello> found;
   QObject::connect(&sock, &QUdpSocket::readyRead, &sock, [&]() {
@@ -199,6 +223,9 @@ QList<Hello> Discover(int timeout_ms)
           h.ip == QLatin1String("0.0.0.0")) {
         continue;
       }
+#ifndef STAYON_LOOPBACK
+      if (IsLoopbackTarget(h.ip)) continue;
+#endif
       found.insert(h.machine, h);
     }
   });
@@ -223,6 +250,15 @@ bool Resolve(const Opts & opts, const QString & positional, Hello * out,
 {
   QString key = opts.machine;
   if (key.isEmpty()) key = positional;
+#ifndef STAYON_LOOPBACK
+  if (!key.isEmpty() && IsLoopbackTarget(key)) {
+    if (error) {
+      *error = QStringLiteral(
+          "回环联调仅 Debug 可用：cmake -DCMAKE_BUILD_TYPE=Debug ..");
+    }
+    return false;
+  }
+#endif
   if (key.isEmpty()) {
     QList<Hello> list = Discover(kDiscoverMs);
     if (list.isEmpty()) {

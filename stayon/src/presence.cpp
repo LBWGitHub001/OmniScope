@@ -29,7 +29,11 @@ bool Presence::Start()
   timer_->setInterval(ms < 500 ? 2000 : ms);
   connect(timer_, &QTimer::timeout, this, &Presence::OnTick);
   timer_->start();
+#ifdef STAYON_LOOPBACK
+  core_->Log(QStringLiteral("hello 已开始广播 :%1（含回环）").arg(port));
+#else
   core_->Log(QStringLiteral("hello 已开始广播 :%1").arg(port));
+#endif
   OnTick();
   return true;
 }
@@ -56,8 +60,12 @@ QString Presence::LocalIpv4() const
       }
     }
   }
-  // 无外网卡时用回环，方便本机 stayon-host 联调。
+#ifdef STAYON_LOOPBACK
+  // Debug：无外网卡时宣告回环，本机 stayon-host 才能对上。
   return QStringLiteral("127.0.0.1");
+#else
+  return {};
+#endif
 }
 
 QByteArray Presence::MakeHello() const
@@ -85,7 +93,9 @@ void Presence::OnTick()
   const QByteArray hello = MakeHello();
   const quint16 port = core_->config()->hello_port();
   SendTo(QHostAddress::Broadcast, port, hello);
+#ifdef STAYON_LOOPBACK
   SendTo(QHostAddress::LocalHost, port, hello);
+#endif
 }
 
 void Presence::OnReadyRead()

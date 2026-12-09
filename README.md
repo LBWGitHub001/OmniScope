@@ -183,8 +183,10 @@ cmake -B build && cmake --build build -j
 
 ```bash
 cd stayon && mkdir -p build && cd build
-cmake .. && make -j && sudo make install
+cmake .. && make -j && sudo make install   # 默认 Release
 ```
+
+本机回环 hello 仅 Debug：`cmake -DCMAKE_BUILD_TYPE=Debug ..`。
 
 设计与接口见 [`stayon/DESIGN.md`](stayon/DESIGN.md)、[`stayon/README.md`](stayon/README.md)。
 
