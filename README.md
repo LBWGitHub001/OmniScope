@@ -20,10 +20,10 @@
 
 ```
 OmniScope/
-├── stayon/                     # 【NUC 值守应用】托盘、休眠/唤起、UDP hello、TLS 控制面
+├── stayon/                     # stayon-sliver 托盘 + stayon-host 联调 CLI
 │   ├── DESIGN.md               # 框架：两态、加密边界、与 OmniScope 业务协议隔离
-│   ├── CMakeLists.txt          # 独立工程，make install 装二进制 / 图标 / 自启
-│   └── README.md               # 构建、安装、curl 调 TLS 口
+│   ├── CMakeLists.txt          # 独立工程，make install 两个二进制
+│   └── README.md               # 构建、安装、stayon-host 指令
 │
 ├── sdk/                        # 【下位机组件库】C++ 版与嵌入式版 SDK（链接目标即版本）
 │   ├── CMakeLists.txt          # 顶层 CMake：add_subdirectory(cpp|embedded) 与安装导出
@@ -179,7 +179,7 @@ cmake -B build && cmake --build build -j
 
 ## 🛡️ Stayon（NUC 值守）
 
-车上图形会话里的托盘应用，与 Host 业务协议隔离：默认休眠，可唤起后再跑白名单配方。发现走 UDP `16999`（`stayon.hello`），控制走 TLS `:16080`。同一条 `stayon` 在笔记本上用作 `discover / status / wake / sleep`。
+车上图形会话里的托盘是 **`stayon-sliver`**；笔记本联调是 **`stayon-host`**（`ls` / `status` / `wake` / `sleep` / `recipe` / `config`）。发现 UDP `16999`，控制 TLS `:16080`。
 
 ```bash
 cd stayon && mkdir -p build && cd build

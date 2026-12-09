@@ -1,6 +1,9 @@
 # Stayon
 
-NUC 托盘值守 + Host 测试命令。同一二进制：无参数开设置窗（左侧配置，右侧日志）；带子命令则不弹窗。设计见 [DESIGN.md](DESIGN.md)。
+- **`stayon-sliver`**：NUC 托盘（设置窗左侧配置、右侧日志；hello + TLS 服务）
+- **`stayon-host`**：笔记本 / 本机联调 CLI
+
+设计见 [DESIGN.md](DESIGN.md)。
 
 ## 构建与安装
 
@@ -14,19 +17,26 @@ make -j
 sudo make install
 ```
 
-覆盖安装会换掉 `/usr/local` 里的程序文件，不会动 `~/.config/stayon/`。
+覆盖安装会换掉 prefix 里的两个二进制和图标，不会动 `~/.config/stayon/`。
 
-登录图形会话后托盘出现，默认休眠。配置在 `~/.config/stayon/stayon.json`，证书在 `~/.config/stayon/tls/`。
+登录图形会话后 `stayon-sliver` 自启，默认休眠。配置在 `~/.config/stayon/stayon.json`。
 
-## Host 联调
+## stayon-host
 
 ```bash
-stayon discover
-stayon status 192.168.1.20
-stayon wake 192.168.1.20 -t <token>
-stayon sleep nuc -t "$STAYON_TOKEN"
+stayon-host ls
+stayon-host status 127.0.0.1
+stayon-host wake -m 127.0.0.1 -t <token>
+stayon-host sleep -m nuc -t "$STAYON_TOKEN"
+stayon-host recipe ls
+stayon-host recipe start aim
+stayon-host config get
+stayon-host config set-name nuc-sentry
+stayon-host help
 ```
 
-`status|wake|sleep` 可以跟 ip 或 hello 里的机器名（名会先 discover 再连 TLS）。自签证书不做校验。token 用 `-t` 或环境变量 `STAYON_TOKEN`。
+全局：`-m` 名字或 ip（可省略；多台必须指定）、`-t` / `STAYON_TOKEN`、`--json`。
 
-发现口 UDP `16999`（`stayon.hello`）；控制口 TLS `16080`。
+本机测试：先开 `stayon-sliver`，再 `stayon-host ls` 或 `stayon-host status 127.0.0.1`。hello 会额外打到回环。
+
+发现口 UDP `16999`；控制口 TLS `16080`（自签证书不校验）。

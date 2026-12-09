@@ -4,11 +4,12 @@ Stayon（stay-on）是装在 NUC 上的**一个桌面应用**：管这台机器�
 
 它不看曲线、不管云台、不解析自瞄。不读、不转发、不兼容 OmniScope 的 15999 / 15000 / `type=beacon` 协议。
 
-源码在本目录。无参数启动车上托盘；带子命令则是 Host 测试客户端（同一二进制 `stayon`）。OmniScope Host 网页、CLion 插件仍不在这里。
+源码在本目录。两个安装名：`stayon-sliver`（车上托盘）、`stayon-host`（联调 CLI）。OmniScope Host 网页、CLion 插件仍不在这里。
 
-## 一个应用
+## 两个程序
 
-进程名 `stayon`。图形会话自启（安装后的 XDG Autostart `.desktop`）。没有桌面就不跑——这是有屏幕的 NUC 应用，不是无头守护进程。
+- **stayon-sliver**：图形会话自启（XDG Autostart）。没有桌面就不跑。
+- **stayon-host**：`stayon-host ls|status|wake|sleep|recipe|config`，不弹窗。
 
 - 状态栏图标常驻，用官方 logo。休眠 / 唤起用同一套图形的饱和度区分。
 - 左键打开设置窗：左侧 NUC 名 / 两态 / 配方，右侧运行日志。关窗收进托盘，宣告和 TLS 控制口继续。
@@ -36,9 +37,9 @@ Stayon（stay-on）是装在 NUC 上的**一个桌面应用**：管这台机器�
 
 ## 内核三块
 
-都在 `stayon` 进程内，外加显式 **Mode**。
+都在 `stayon-sliver` 进程内，外加显式 **Mode**。
 
-1. **Presence** — 周期广播 `stayon.hello`，并应答 `stayon.who`。内容：机器名、本机 IPv4、TLS 口、`sleep`/`wake`。
+1. **Presence** — 周期广播 `stayon.hello` 并再发一份到 `127.0.0.1`，应答 `stayon.who`。无外网卡时 `ip` 为 `127.0.0.1`。
 2. **Session** — Bearer token。休眠时远程只能申请唤起；唤起后才能碰配方。空闲超时关会话并收配方。
 3. **Recipes** — 配置里的白名单进程组。客户端只能点配方名。Stayon 不管程序内部协议。
 
@@ -83,14 +84,19 @@ make -j
 sudo make install
 ```
 
-装出：`stayon` 二进制、图标、应用菜单项、XDG Autostart、配置样例。登录桌面后托盘出现，默认休眠。笔记本装完即可 `stayon discover`。
+装出：`stayon-sliver`、`stayon-host`、图标、应用菜单、XDG Autostart、配置样例。
 
-## Host CLI
+## stayon-host
 
-同一条 `stayon` 指令：
+```
+stayon-host [--json] [-t token] [-m 名字或ip] <命令>
+```
 
-- `stayon` — 托盘（NUC）
-- `stayon discover|status|wake|sleep` — 局域网测试（TLS 忽略自签）
+- `ls` / `status` / `wake` / `sleep`
+- `recipe ls|start|stop|restart`
+- `config get` / `config set-name <新名>`
+
+本机：`stayon-sliver` 开着时 `stayon-host ls`、`stayon-host status 127.0.0.1`。
 
 ## 明确不做（本目录）
 
