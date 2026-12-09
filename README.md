@@ -16,10 +16,15 @@
 
 ## 📌 架构体系
 
-工程清晰划分为**下位机（SDK）**、**上位机（Host）**与**持续长测套件（Test）**三大体系：
+工程清晰划分为**下位机（SDK）**、**车上值守（Stayon）**、**上位机（Host）**与**持续长测套件（Test）**：
 
 ```
 OmniScope/
+├── stayon/                     # 【NUC 值守应用】托盘、休眠/唤起、UDP hello、TLS 控制面
+│   ├── DESIGN.md               # 框架：两态、加密边界、与 OmniScope 业务协议隔离
+│   ├── CMakeLists.txt          # 独立工程，make install 装二进制 / 图标 / 自启
+│   └── README.md               # 构建、安装、curl 调 TLS 口
+│
 ├── sdk/                        # 【下位机组件库】C++ 版与嵌入式版 SDK（链接目标即版本）
 │   ├── CMakeLists.txt          # 顶层 CMake：add_subdirectory(cpp|embedded) 与安装导出
 │   ├── README.md               # 下位机 API 完整使用与组件文档
@@ -169,6 +174,19 @@ cmake -B build && cmake --build build -j
 | `./test/build/test_robot_fleet` | 15000~15004 | 三机编队独立端口集群协同长测 |
 
 > 完整任务设计与长时间观测手册请查阅：[`test/README.md`](test/README.md)。
+
+---
+
+## 🛡️ Stayon（NUC 值守）
+
+车上图形会话里的托盘应用，与 Host 业务协议隔离：默认休眠，可唤起后再跑白名单配方。发现走 UDP `16999`（`stayon.hello`），控制走 TLS `:16080`。
+
+```bash
+cmake -S stayon -B stayon/build && cmake --build stayon/build -j
+sudo cmake --install stayon/build
+```
+
+笔记本客户端（Host 机器页、CLion 插件）不在 `stayon/` 内。设计与接口见 [`stayon/DESIGN.md`](stayon/DESIGN.md)、[`stayon/README.md`](stayon/README.md)。
 
 ---
 
