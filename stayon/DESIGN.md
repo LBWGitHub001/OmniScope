@@ -4,14 +4,14 @@ Stayon（stay-on）是装在 NUC 上的**一个桌面应用**：管这台机器�
 
 它不看曲线、不管云台、不解析自瞄。不读、不转发、不兼容 OmniScope 的 15999 / 15000 / `type=beacon` 协议。
 
-源码只在本目录。笔记本上的 Host 页、CLion 插件、远程 CLI **不进本目录**，日后作为 TLS 客户端另开。
+源码在本目录。无参数启动车上托盘；带子命令则是 Host 测试客户端（同一二进制 `stayon`）。OmniScope Host 网页、CLion 插件仍不在这里。
 
 ## 一个应用
 
 进程名 `stayon`。图形会话自启（安装后的 XDG Autostart `.desktop`）。没有桌面就不跑——这是有屏幕的 NUC 应用，不是无头守护进程。
 
 - 状态栏图标常驻，用官方 logo。休眠 / 唤起用同一套图形的饱和度区分。
-- 左键打开设置窗（NUC 名、状态、配方）。关窗收进托盘，宣告和 TLS 控制口继续。
+- 左键打开设置窗：左侧 NUC 名 / 两态 / 配方，右侧运行日志。关窗收进托盘，宣告和 TLS 控制口继续。
 - 托盘菜单：当前态、休眠、唤起、打开设置。退出要确认（退出后本机从发现里消失）。
 - Presence、TLS 控制面、Session、Recipes 都在这个进程里，不经本机 socket 绕圈。
 
@@ -76,16 +76,25 @@ hello 形状：
 独立 CMake，不并入 OmniScope SDK：
 
 ```bash
-cmake -S stayon -B stayon/build
-cmake --build stayon/build -j
-sudo cmake --install stayon/build
+cd stayon
+mkdir -p build && cd build
+cmake ..
+make -j
+sudo make install
 ```
 
-装出：`stayon` 二进制、图标、应用菜单项、XDG Autostart、配置样例。登录桌面后托盘出现，默认休眠。
+装出：`stayon` 二进制、图标、应用菜单项、XDG Autostart、配置样例。登录桌面后托盘出现，默认休眠。笔记本装完即可 `stayon discover`。
+
+## Host CLI
+
+同一条 `stayon` 指令：
+
+- `stayon` — 托盘（NUC）
+- `stayon discover|status|wake|sleep` — 局域网测试（TLS 忽略自签）
 
 ## 明确不做（本目录）
 
-- OmniScope Host「机器」页、CLion 插件、笔记本发现 CLI
+- OmniScope Host「机器」页、CLion 插件
 - 业务遥测、源码级调试器、任意 shell
 - 无头-only 守护进程
 - 与 OmniScope 发现口或 host 队列互通

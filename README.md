@@ -179,14 +179,14 @@ cmake -B build && cmake --build build -j
 
 ## 🛡️ Stayon（NUC 值守）
 
-车上图形会话里的托盘应用，与 Host 业务协议隔离：默认休眠，可唤起后再跑白名单配方。发现走 UDP `16999`（`stayon.hello`），控制走 TLS `:16080`。
+车上图形会话里的托盘应用，与 Host 业务协议隔离：默认休眠，可唤起后再跑白名单配方。发现走 UDP `16999`（`stayon.hello`），控制走 TLS `:16080`。同一条 `stayon` 在笔记本上用作 `discover / status / wake / sleep`。
 
 ```bash
-cmake -S stayon -B stayon/build && cmake --build stayon/build -j
-sudo cmake --install stayon/build
+cd stayon && mkdir -p build && cd build
+cmake .. && make -j && sudo make install
 ```
 
-笔记本客户端（Host 机器页、CLion 插件）不在 `stayon/` 内。设计与接口见 [`stayon/DESIGN.md`](stayon/DESIGN.md)、[`stayon/README.md`](stayon/README.md)。
+设计与接口见 [`stayon/DESIGN.md`](stayon/DESIGN.md)、[`stayon/README.md`](stayon/README.md)。
 
 ---
 
