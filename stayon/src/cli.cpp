@@ -40,19 +40,16 @@ void PrintHelp()
       R"(stayon-host — Stayon 联调客户端（笔记本）
 
 用法
-  stayon-host [--json] [-t <token>] [-m <名字或ip>] <命令> [参数...]
+  stayon-host [--json] [-m <名字或ip>] <命令> [参数...]
 
 车上跑的是 stayon-sliver（托盘、hello、TLS 控制口）。
 默认 cmake/make 是 Release，只走局域网广播。
+控制口无口令：同网段都能 wake / recipe。
 
 全局选项
   -m, --machine <名字或ip>
       目标机器。可省略：网上只有一台时自动选中；多台必须指定。
       认机器名或局域网 IPv4。写成 ip 时直接连 TLS，不再等 hello。
-  -t, --token <token>
-      Bearer token。wake / sleep / recipe / config 必填。
-      也可设环境变量 STAYON_TOKEN。
-      token 在车上设置窗，或 ~/.config/stayon/stayon.json。
   --json
       ls 打 JSON 数组；其它命令打 TLS 原始响应体。
   -h, --help
@@ -61,29 +58,27 @@ void PrintHelp()
 命令
   ls
       听 UDP :16999 上的 stayon.hello，列出机器名、ip、mode、
-      api 口。约等 4 秒。不需要 token。discover 是同义命令。
+      api 口。约等 4 秒。discover 是同义命令。
 
   status [name]
-      GET /v1/status。公开精简状态，不需要 token。
-      name 可省略，规则同 -m。
+      GET /v1/status。状态与配方。name 可省略，规则同 -m。
 
   wake [name]
-      POST /v1/mode/wake。把车上从休眠唤起。需要 token。
+      POST /v1/mode/wake。把车上从休眠唤起。
 
   sleep [name]
-      POST /v1/mode/sleep。停掉本会话配方并休眠。需要 token。
+      POST /v1/mode/sleep。停掉本会话配方并休眠。
 
   recipe ls [name]
-      GET /v1/recipes。列出白名单配方。需要 token。
+      GET /v1/recipes。列出白名单配方。
   recipe start|stop|restart <id> [name]
       POST /v1/recipes/<id>/<动作>。只接受配置里的配方 id。
-      需要 token。休眠态不能 start。
+      休眠态不能 start。
 
   config get [name]
-      GET /v1/config。需要 token。
+      GET /v1/config。
   config set-name <新名> [name]
       PUT /v1/config，改车上机器名（hello 里的 machine）。
-      需要 token。
 
   help
       打印本说明。退出码 0。
@@ -103,8 +98,8 @@ void PrintHelp()
   stayon-host ls
   stayon-host status -m nuc
   stayon-host --json ls
-  stayon-host wake -m nuc -t <token>
-  stayon-host sleep -m nuc -t "$STAYON_TOKEN"
+  stayon-host wake -m nuc
+  stayon-host sleep -m nuc
   stayon-host recipe ls
   stayon-host recipe start aim
   stayon-host config get
@@ -124,7 +119,7 @@ void PrintHelp()
   stayon-host 认 localhost / 127.0.0.1。Release 没有这些。
   例：先开 stayon-sliver，再 stayon-host ls
       stayon-host status 127.0.0.1
-      stayon-host wake -m 127.0.0.1 -t <token>
+      stayon-host wake -m 127.0.0.1
 )");
 #endif
 }
@@ -169,7 +164,6 @@ struct Hello
 struct Opts
 {
   bool json = false;
-  QByteArray token;
   QString machine;
   QStringList rest;
 };
@@ -181,9 +175,6 @@ Opts ParseOpts(const QStringList & args)
     const QString & a = args[i];
     if (a == QLatin1String("--json")) {
       o.json = true;
-    } else if ((a == QLatin1String("-t") || a == QLatin1String("--token")) &&
-               i + 1 < args.size()) {
-      o.token = args[++i].toUtf8();
     } else if ((a == QLatin1String("-m") || a == QLatin1String("--machine")) &&
                i + 1 < args.size()) {
       o.machine = args[++i];
@@ -191,7 +182,6 @@ Opts ParseOpts(const QStringList & args)
       o.rest.push_back(a);
     }
   }
-  if (o.token.isEmpty()) o.token = qgetenv("STAYON_TOKEN");
   return o;
 }
 
@@ -289,8 +279,8 @@ bool Resolve(const Opts & opts, const QString & positional, Hello * out,
 }
 
 QByteArray TlsHttp(const QString & ip, quint16 port, const QByteArray & method,
-                   const QByteArray & path, const QByteArray & token,
-                   const QByteArray & body, QString * error)
+                   const QByteArray & path, const QByteArray & body,
+                   QString * error)
 {
   QSslSocket sock;
   QObject::connect(
@@ -303,7 +293,6 @@ QByteArray TlsHttp(const QString & ip, quint16 port, const QByteArray & method,
   }
   QByteArray req = method + " " + path + " HTTP/1.1\r\nHost: " + ip.toUtf8() +
                    "\r\nConnection: close\r\n";
-  if (!token.isEmpty()) req += "Authorization: Bearer " + token + "\r\n";
   if (!body.isEmpty()) {
     req += "Content-Type: application/json\r\n";
   }
@@ -334,20 +323,15 @@ int PrintBody(const Opts & opts, const QByteArray & body, const QString & err)
 }
 
 int Call(const Opts & opts, const QString & positional, const QByteArray & method,
-         const QByteArray & path, const QByteArray & body, bool need_token)
+         const QByteArray & path, const QByteArray & body)
 {
-  if (need_token && opts.token.isEmpty()) {
-    Err() << QStringLiteral("需要 -t 或 STAYON_TOKEN\n");
-    return 2;
-  }
   Hello h;
   QString err;
   if (!Resolve(opts, positional, &h, &err)) {
     Err() << err << "\n";
     return 1;
   }
-  const QByteArray resp =
-      TlsHttp(h.ip, h.api, method, path, opts.token, body, &err);
+  const QByteArray resp = TlsHttp(h.ip, h.api, method, path, body, &err);
   return PrintBody(opts, resp, err);
 }
 
@@ -395,15 +379,15 @@ int RunCli(const QStringList & args)
   }
   if (cmd == QLatin1String("status")) {
     const QString name = opts.rest.size() > 1 ? opts.rest[1] : QString();
-    return Call(opts, name, "GET", "/v1/status", {}, false);
+    return Call(opts, name, "GET", "/v1/status", {});
   }
   if (cmd == QLatin1String("wake")) {
     const QString name = opts.rest.size() > 1 ? opts.rest[1] : QString();
-    return Call(opts, name, "POST", "/v1/mode/wake", {}, true);
+    return Call(opts, name, "POST", "/v1/mode/wake", {});
   }
   if (cmd == QLatin1String("sleep")) {
     const QString name = opts.rest.size() > 1 ? opts.rest[1] : QString();
-    return Call(opts, name, "POST", "/v1/mode/sleep", {}, true);
+    return Call(opts, name, "POST", "/v1/mode/sleep", {});
   }
   if (cmd == QLatin1String("recipe")) {
     if (opts.rest.size() < 2) {
@@ -413,7 +397,7 @@ int RunCli(const QStringList & args)
     const QString sub = opts.rest[1];
     if (sub == QLatin1String("ls")) {
       const QString name = opts.rest.size() > 2 ? opts.rest[2] : QString();
-      return Call(opts, name, "GET", "/v1/recipes", {}, true);
+      return Call(opts, name, "GET", "/v1/recipes", {});
     }
     if (opts.rest.size() < 3) {
       Err() << QStringLiteral("需要配方 id\n");
@@ -430,7 +414,7 @@ int RunCli(const QStringList & args)
       return 2;
     }
     const QByteArray path = "/v1/recipes/" + id.toUtf8() + "/" + action;
-    return Call(opts, name, "POST", path, {}, true);
+    return Call(opts, name, "POST", path, {});
   }
   if (cmd == QLatin1String("config")) {
     if (opts.rest.size() < 2) {
@@ -440,7 +424,7 @@ int RunCli(const QStringList & args)
     const QString sub = opts.rest[1];
     if (sub == QLatin1String("get")) {
       const QString name = opts.rest.size() > 2 ? opts.rest[2] : QString();
-      return Call(opts, name, "GET", "/v1/config", {}, true);
+      return Call(opts, name, "GET", "/v1/config", {});
     }
     if (sub == QLatin1String("set-name")) {
       if (opts.rest.size() < 3) {
@@ -452,7 +436,7 @@ int RunCli(const QStringList & args)
       QJsonObject o;
       o.insert("machine", neu);
       return Call(opts, name, "PUT", "/v1/config",
-                  QJsonDocument(o).toJson(QJsonDocument::Compact), true);
+                  QJsonDocument(o).toJson(QJsonDocument::Compact));
     }
     Err() << QStringLiteral("未知 config 动作\n");
     return 2;

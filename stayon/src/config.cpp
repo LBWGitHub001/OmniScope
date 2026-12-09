@@ -7,7 +7,6 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QProcess>
-#include <QRandomGenerator>
 #include <QStandardPaths>
 
 namespace stayon
@@ -52,15 +51,6 @@ void Config::set_machine(const QString & name)
   if (!trimmed.isEmpty()) machine_ = trimmed;
 }
 
-QString Config::GenerateToken()
-{
-  QByteArray bytes(32, 0);
-  for (int i = 0; i < bytes.size(); ++i) {
-    bytes[i] = static_cast<char>(QRandomGenerator::global()->bounded(256));
-  }
-  return QString::fromLatin1(bytes.toHex());
-}
-
 bool Config::ParseJson(const QByteArray & bytes)
 {
   QJsonParseError err;
@@ -81,7 +71,7 @@ bool Config::ParseJson(const QByteArray & bytes)
   if (o.contains("session_idle_s")) {
     session_idle_s_ = o.value("session_idle_s").toInt(session_idle_s_);
   }
-  if (o.contains("token")) token_ = o.value("token").toString(token_);
+  // 旧配置里的 "token" 忽略，Save 时不再写回。
   recipes_.clear();
   const QJsonArray arr = o.value("recipes").toArray();
   for (const QJsonValue & v : arr) {
@@ -108,7 +98,6 @@ QByteArray Config::ToJson() const
   o.insert("api_port", static_cast<int>(api_port_));
   o.insert("hello_hz", hello_hz_);
   o.insert("session_idle_s", session_idle_s_);
-  o.insert("token", token_);
   QJsonArray arr;
   for (const RecipeSpec & spec : recipes_) {
     QJsonObject r;
@@ -138,7 +127,6 @@ bool Config::Load()
     if (sample.open(QIODevice::ReadOnly)) {
       ParseJson(sample.readAll());
     }
-    if (token_.isEmpty()) token_ = GenerateToken();
     return Save();
   }
   if (!user.open(QIODevice::ReadOnly)) {
@@ -146,10 +134,6 @@ bool Config::Load()
     return false;
   }
   if (!ParseJson(user.readAll())) return false;
-  if (token_.isEmpty()) {
-    token_ = GenerateToken();
-    return Save();
-  }
   return true;
 }
 

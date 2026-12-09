@@ -45,7 +45,6 @@ public:
   double hello_hz() const { return hello_hz_; }
   int session_idle_s() const { return session_idle_s_; }
 
-  QString token() const { return token_; }
   QVector<RecipeSpec> recipes() const { return recipes_; }
 
   QString config_path() const { return config_path_; }
@@ -61,7 +60,6 @@ public:
 private:
   bool ParseJson(const QByteArray & bytes);
   QByteArray ToJson() const;
-  static QString GenerateToken();
 
   QString error_;
   QString config_path_;
@@ -70,7 +68,6 @@ private:
   quint16 api_port_{16080};
   double hello_hz_{0.5};
   int session_idle_s_{300};
-  QString token_;
   QVector<RecipeSpec> recipes_;
 };
 

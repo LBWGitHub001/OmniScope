@@ -40,7 +40,6 @@ private:
   QLabel * logo_ = nullptr;
   QLabel * mode_ = nullptr;
   QLineEdit * machine_ = nullptr;
-  QLineEdit * token_ = nullptr;
   QListWidget * recipes_ = nullptr;
   QPlainTextEdit * log_ = nullptr;
 };

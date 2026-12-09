@@ -35,7 +35,7 @@ public:
   bool Wake(QString * error = nullptr);
   bool Sleep();
 
-  /// 本机或带 token 的远程操作都刷新空闲计时。
+  /// 本机操作或远程写操作刷新空闲计时。GET /v1/status 不刷新。
   void TouchActivity();
 
   bool SetMachine(const QString & name, QString * error = nullptr);

@@ -43,7 +43,7 @@ QByteArray JsonMsg(const QString & error)
 }
 
 bool ParseHttp(const QByteArray & raw, QByteArray * method, QString * path,
-               QByteArray * body, QByteArray * auth)
+               QByteArray * body)
 {
   const int sep = raw.indexOf("\r\n\r\n");
   if (sep < 0) return false;
@@ -64,19 +64,10 @@ bool ParseHttp(const QByteArray & raw, QByteArray * method, QString * path,
     const QByteArray key = line.left(c).trimmed().toLower();
     const QByteArray val = line.mid(c + 1).trimmed();
     if (key == "content-length") content_len = val.toInt();
-    if (key == "authorization") *auth = val;
   }
   if (content_len > body->size()) return false;
   if (content_len >= 0 && content_len < body->size()) body->truncate(content_len);
   return true;
-}
-
-bool BearerOk(const QByteArray & auth, const QString & token)
-{
-  const QByteArray prefix = "Bearer ";
-  if (!auth.startsWith(prefix) && !auth.startsWith("bearer ")) return false;
-  const QByteArray got = auth.mid(prefix.size()).trimmed();
-  return !token.isEmpty() && got == token.toUtf8();
 }
 
 }  // namespace
@@ -164,15 +155,13 @@ void ControlServer::Handle(QSslSocket * sock, const QByteArray & raw)
   QByteArray method;
   QString path;
   QByteArray body;
-  QByteArray auth;
   int status = 200;
   QByteArray resp;
-  if (!ParseHttp(raw, &method, &path, &body, &auth)) {
+  if (!ParseHttp(raw, &method, &path, &body)) {
     resp = Http(400, JsonMsg(QStringLiteral("坏请求")));
     core_->Log(QStringLiteral("TLS 坏请求 ← ") + sock->peerAddress().toString());
   } else {
-    const bool authed = BearerOk(auth, core_->config()->token());
-    resp = Route(method, path, body, authed, &status);
+    resp = Route(method, path, body, &status);
     resp = Http(status, resp);
     core_->Log(QStringLiteral("%1 %2 → %3 ← %4")
                    .arg(QString::fromLatin1(method), path)
@@ -185,36 +174,29 @@ void ControlServer::Handle(QSslSocket * sock, const QByteArray & raw)
 }
 
 QByteArray ControlServer::Route(const QByteArray & method, const QString & path,
-                                const QByteArray & body, bool authed,
-                                int * status)
+                                const QByteArray & body, int * status)
 {
   *status = 200;
   if (method == "GET" && path == QLatin1String("/v1/status")) {
+    // 探活不刷新空闲计时，避免 ls/status 把休眠拖住。
     QJsonObject o;
     o.insert("ok", true);
     o.insert("machine", core_->config()->machine());
     o.insert("mode", ModeName(core_->mode()));
     o.insert("api", static_cast<int>(core_->config()->api_port()));
     o.insert("tls", true);
-    if (authed) {
-      core_->TouchActivity();
-      QJsonArray jobs;
-      for (const RecipeSpec & spec : core_->recipes()->specs()) {
-        QJsonObject j;
-        j.insert("id", spec.id);
-        j.insert("running", core_->recipes()->running(spec.id));
-        j.insert("pid", core_->recipes()->pid(spec.id));
-        jobs.push_back(j);
-      }
-      o.insert("recipes", jobs);
+    QJsonArray jobs;
+    for (const RecipeSpec & spec : core_->recipes()->specs()) {
+      QJsonObject j;
+      j.insert("id", spec.id);
+      j.insert("running", core_->recipes()->running(spec.id));
+      j.insert("pid", core_->recipes()->pid(spec.id));
+      jobs.push_back(j);
     }
+    o.insert("recipes", jobs);
     return QJsonDocument(o).toJson(QJsonDocument::Compact);
   }
 
-  if (!authed) {
-    *status = 401;
-    return JsonMsg(QStringLiteral("需要 token"));
-  }
   core_->TouchActivity();
 
   if (method == "POST" && path == QLatin1String("/v1/session")) {

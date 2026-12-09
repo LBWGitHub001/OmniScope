@@ -62,11 +62,6 @@ SettingsWindow::SettingsWindow(Core * core, QWidget * parent)
   row->addWidget(sleep);
   left->addLayout(row);
 
-  left->addWidget(new QLabel(QStringLiteral("控制 token")));
-  token_ = new QLineEdit;
-  token_->setReadOnly(true);
-  left->addWidget(token_);
-
   left->addWidget(new QLabel(QStringLiteral("配方")));
   recipes_ = new QListWidget;
   left->addWidget(recipes_, 1);
@@ -107,7 +102,6 @@ void SettingsWindow::Refresh()
   mode_->setText(wake ? QStringLiteral("状态：唤起")
                       : QStringLiteral("状态：休眠"));
   if (!machine_->hasFocus()) machine_->setText(core_->config()->machine());
-  token_->setText(core_->config()->token());
   recipes_->clear();
   for (const RecipeSpec & spec : core_->recipes()->specs()) {
     const bool run = core_->recipes()->running(spec.id);

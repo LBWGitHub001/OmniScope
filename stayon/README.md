@@ -33,8 +33,8 @@ make -j
 ```bash
 stayon-host ls
 stayon-host status -m nuc
-stayon-host wake -m nuc -t <token>
-stayon-host sleep -m nuc -t "$STAYON_TOKEN"
+stayon-host wake -m nuc
+stayon-host sleep -m nuc
 stayon-host recipe ls
 stayon-host recipe start aim
 stayon-host config get
@@ -42,7 +42,7 @@ stayon-host config set-name nuc-sentry
 stayon-host help
 ```
 
-全局：`-m` 名字或 ip（可省略；多台必须指定）、`-t` / `STAYON_TOKEN`、`--json`。
+全局：`-m` 名字或 ip（可省略；多台必须指定）、`--json`。控制口无口令。
 
 本机回环测试（仅 Debug）：先开 `stayon-sliver`，再 `stayon-host ls` 或 `stayon-host status 127.0.0.1`。
 

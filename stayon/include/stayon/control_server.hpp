@@ -13,7 +13,7 @@ namespace stayon
 
 class Core;
 
-/// Host → NUC 的 TLS HTTP 控制面。无 token 只给公开状态。
+/// Host → NUC 的 TLS HTTP 控制面。加密路上的包，不鉴别调用方。
 class ControlServer : public QTcpServer
 {
   Q_OBJECT
@@ -35,7 +35,7 @@ private:
   void OnReadyRead();
   void Handle(QSslSocket * sock, const QByteArray & raw);
   QByteArray Route(const QByteArray & method, const QString & path,
-                   const QByteArray & body, bool authed, int * status);
+                   const QByteArray & body, int * status);
 
   Core * core_;
   QSslCertificate cert_;
