@@ -72,6 +72,9 @@ install(TARGETS stayon-sliver stayon-host
     RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR}
 )
 
+# 改名前的 stayon 不会被覆盖安装清掉，还在跑就会继续要 token。
+install(CODE "file(REMOVE \"${CMAKE_INSTALL_FULL_BINDIR}/stayon\")")
+
 install(FILES
     assets/logo.png
     DESTINATION ${CMAKE_INSTALL_DATAROOTDIR}/icons/hicolor/256x256/apps
