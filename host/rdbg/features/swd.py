@@ -149,7 +149,8 @@ class SwdFeature(Feature):
                 channels = {}
                 points = []
                 for ch, ts, val in frame["points"]:
-                    channels[ch] = names.get(ch, f"ch{ch}")
+                    name = names.get(ch)
+                    channels[ch] = name if name else f"ch{ch}"
                     points.append([ch, ts, val])
                 emit_swd_plot(self.publish, channels, points)
             return

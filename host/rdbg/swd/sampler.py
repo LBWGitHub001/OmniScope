@@ -192,27 +192,35 @@ class Sampler:
             self.array_fetch = None
 
     def _probe_omniscope(self) -> None:
-        """校验魔数并加载通道/表项，失败则下次再试。"""
-        if self.plot_addr is not None and not self.plot_ok:
+        """校验魔数并加载通道/表项，失败则下次再试。
+
+        通道是固件第一次 OMNISCOPE_PLOT 才注册的。若先探到 count=0 就
+        把 plot_ok 钉死，UART 侧会一直只能显示 chN。count 变了要重读表。
+        """
+        if self.plot_addr is not None:
             try:
                 hdr = parse_plot_header(self.link.read(self.plot_addr, PLOT_HEADER_SIZE))
             except RuntimeError:
                 hdr = {"valid": False}
             if hdr["valid"]:
-                raw = self.link.read(
-                    self.plot_addr + PLOT_HEADER_SIZE,
-                    PLOT_MAX_CHANNELS * PLOT_CHANNEL_SIZE,
-                )
-                channels = parse_plot_channels(raw, hdr["channel_count"])
-                # SWD 读与固件注册通道不是原子的，空名先丢掉这次缓存。
-                if any(channel["active"] and not channel["name"] for channel in channels):
-                    return
-                with self.owner._swd_lock:
-                    self.plot_ok = True
-                    self.plot_channels = channels
-                    self.plot_fifo_size = hdr["fifo_size"] or 1
-                    self.plot_last_seq = hdr["write_seq"]
-                self.owner.publish({"type": "state", **self.owner.snapshot()})
+                count = hdr["channel_count"]
+                if not self.plot_ok or count != len(self.plot_channels):
+                    raw = self.link.read(
+                        self.plot_addr + PLOT_HEADER_SIZE,
+                        PLOT_MAX_CHANNELS * PLOT_CHANNEL_SIZE,
+                    )
+                    channels = parse_plot_channels(raw, count)
+                    # SWD 读与固件注册通道不是原子的，空名先丢掉这次缓存。
+                    if any(channel["active"] and not channel["name"] for channel in channels):
+                        return
+                    was_ok = self.plot_ok
+                    with self.owner._swd_lock:
+                        self.plot_ok = True
+                        self.plot_channels = channels
+                        self.plot_fifo_size = hdr["fifo_size"] or 1
+                        if not was_ok:
+                            self.plot_last_seq = hdr["write_seq"]
+                    self.owner.publish({"type": "state", **self.owner.snapshot()})
 
         if self.watch_addr is not None and (
             not self.watch_ok or time.monotonic() >= self._table_due

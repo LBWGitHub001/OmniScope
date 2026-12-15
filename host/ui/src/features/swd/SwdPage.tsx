@@ -126,9 +126,12 @@ function OscilloscopeSettings({
               </button>
             </div>
             <label className="swd-field-label">波特率</label>
-            <select value={serialBaud} onChange={(e) => onSerialBaudChange(Number(e.target.value))}>
+            <select
+              value={String(Number(serialBaud) || 115200)}
+              onChange={(e) => onSerialBaudChange(Number(e.target.value))}
+            >
               {BAUD_RATES.map((rate) => (
-                <option key={rate} value={rate}>
+                <option key={rate} value={String(rate)}>
                   {rate}
                 </option>
               ))}
@@ -312,11 +315,23 @@ export function SwdPage() {
       }
     } else if (type === "swd_plot") {
       const plot = ev as { channels: Record<string, string>; points: [number, number, number][]; dropped?: number };
+      const swdNames: Record<number, string> = {};
+      snap?.omniscope?.plot_channels?.forEach((channel) => {
+        if (channel.name) swdNames[channel.index] = channel.name;
+      });
       if (plot.channels) {
         setPlotChNames((prev) => {
           const next = { ...prev };
           Object.entries(plot.channels).forEach(([key, value]) => {
-            next[Number(key)] = value;
+            const id = Number(key);
+            if (swdNames[id]) {
+              next[id] = swdNames[id];
+              return;
+            }
+            if (value === `ch${id}` && next[id] && next[id] !== value) {
+              return;
+            }
+            next[id] = value;
           });
           return next;
         });
@@ -325,7 +340,8 @@ export function SwdPage() {
       if (!isPaused && Array.isArray(plot.points)) {
         const now = Date.now() / 1000;
         plot.points.forEach(([channel, _timestamp, value]) => {
-          const name = plot.channels?.[String(channel)] ?? `ch${channel}`;
+          const name =
+            swdNames[channel] ?? plot.channels?.[String(channel)] ?? `ch${channel}`;
           if (!Number.isFinite(value)) return;
           if (!plotHistoryRef.current[name]) plotHistoryRef.current[name] = [];
           const history = plotHistoryRef.current[name];
@@ -465,12 +481,17 @@ export function SwdPage() {
     }
   };
 
+  const displayNames: Record<number, string> = { ...plotChNames };
+  snap?.omniscope?.plot_channels?.forEach((channel) => {
+    if (channel.name) displayNames[channel.index] = channel.name;
+  });
+
   return (
     <div className="feature-page swd-page">
       <SwdTopBar snap={snap} plotDropped={plotDropped} />
       <div className="swd-workspace">
         <OscilloscopeSettings
-          channels={plotChNames}
+          channels={displayNames}
           plotted={plotPlotted}
           onToggle={(name, enabled) => setPlotPlotted((prev) => ({ ...prev, [name]: enabled }))}
           rateLimitInput={rateLimitInput}
