@@ -1,9 +1,9 @@
 /**
- * @file mailbox.c
- * @brief OmniScope 迹缓冲与 SeqLock 实现（调参信箱已删除）。
+ * @file trace.c
+ * @brief OmniScope 迹缓冲实现。
  */
 
-#include "omniscope/mcu/mailbox.h"
+#include "omniscope/mcu/trace.h"
 
 void omniscope_trace_init(omniscope_trace_buffer_t *buf)
 {
@@ -34,29 +34,4 @@ void omniscope_trace_trigger(omniscope_trace_buffer_t *buf)
 {
     buf->triggered = 1;
     buf->trigger_index = buf->head % OMNISCOPE_TRACE_BUFFER_SIZE;
-}
-
-void omniscope_seqlock_init(omniscope_seqlock_t *lock)
-{
-    lock->sequence = 0;
-}
-
-void omniscope_seqlock_write_begin(omniscope_seqlock_t *lock)
-{
-    lock->sequence++;
-}
-
-void omniscope_seqlock_write_end(omniscope_seqlock_t *lock)
-{
-    lock->sequence++;
-}
-
-uint32_t omniscope_seqlock_read_begin(const omniscope_seqlock_t *lock)
-{
-    return lock->sequence;
-}
-
-bool omniscope_seqlock_read_retry(const omniscope_seqlock_t *lock, uint32_t start_seq)
-{
-    return (start_seq & 1U) || (lock->sequence != start_seq);
 }

@@ -3,7 +3,8 @@
 # 用户工程链接 OmniScope::Embedded 即选择嵌入式版本。
 
 add_library(omniscope_embedded STATIC
-    src/mailbox.c
+    src/trace.c
+    src/seqlock.c
     src/instances.c
 )
 add_library(OmniScope::Embedded ALIAS omniscope_embedded)

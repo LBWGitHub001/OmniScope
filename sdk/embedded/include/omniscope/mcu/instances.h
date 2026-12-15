@@ -9,8 +9,8 @@
 #ifndef OMNISCOPE_MCU_INSTANCES_H
 #define OMNISCOPE_MCU_INSTANCES_H
 
-#include "omniscope/mcu/mailbox.h"
 #include "omniscope/mcu/plot.h"
+#include "omniscope/mcu/trace.h"
 #include "omniscope/mcu/watch.h"
 
 #ifdef __cplusplus
