@@ -347,7 +347,6 @@ export function SwdPage() {
           if (!plotHistoryRef.current[name]) plotHistoryRef.current[name] = [];
           const history = plotHistoryRef.current[name];
           history.push({ t: now, v: value });
-          if (history.length > 600) history.shift();
         });
       }
     } else if (type === "watch_table") {

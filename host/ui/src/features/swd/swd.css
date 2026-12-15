@@ -884,6 +884,24 @@
   margin-left: auto;
 }
 
+.swd-chart-window {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.swd-chart-window input {
+  width: 52px;
+  padding: 3px 6px;
+  font-size: 11px;
+  color: var(--text);
+  background: var(--canvas);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+}
+
 .swd-chart-button {
   padding: 3px 10px;
   font-size: 11px;

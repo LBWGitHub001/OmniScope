@@ -10,6 +10,11 @@ Chart.register(LineController, LineElement, PointElement, LinearScale, Legend, z
 
 type ZoomChart = Chart & { resetZoom: () => void };
 
+/** 未锁定时 X 轴跟随的默认秒数，与 Watch 时序图一致。 */
+const DEFAULT_WINDOW_S = 10;
+/** 缓冲比视窗更长，便于平移回看。 */
+const HISTORY_HOLD_S = 60;
+
 type ChartPanelProps = {
   channels: Record<number, string>;
   plotPlotted: Record<string, boolean>;
@@ -39,6 +44,9 @@ export function ChartPanel({
   const t0Ref = useRef<number | null>(null);
   const manualRef = useRef(false);
   const [manual, setManual] = useState(false);
+  const [windowSec, setWindowSec] = useState(DEFAULT_WINDOW_S);
+  const windowRef = useRef(windowSec);
+  windowRef.current = windowSec;
 
   const beginManualView = () => {
     if (manualRef.current) return;
@@ -131,7 +139,7 @@ export function ChartPanel({
                 beginManualView();
               },
             },
-            limits: { x: { min: 0 } },
+            limits: {},
           },
         },
       },
@@ -162,9 +170,13 @@ export function ChartPanel({
         }
       }
       const t0 = t0Ref.current || 0;
+      const holdBefore = Date.now() / 1000 - HISTORY_HOLD_S;
       Object.keys(plotHistoryRef.current).forEach((name, index) => {
-        if (!visible.has(name) || plotted[name] === false) return;
         const history = plotHistoryRef.current[name] || [];
+        while (history.length > 0 && history[0].t < holdBefore) {
+          history.shift();
+        }
+        if (!visible.has(name) || plotted[name] === false) return;
         if (history.length === 0) return;
         const color = COLORS[(index + 4) % COLORS.length];
         wanted.push({
@@ -194,6 +206,17 @@ export function ChartPanel({
           data: item.data,
         };
       });
+      if (!manualRef.current) {
+        let tmax = 0;
+        for (const item of wanted) {
+          const last = item.data[item.data.length - 1];
+          if (last) tmax = Math.max(tmax, last.x);
+        }
+        const win = windowRef.current;
+        const xScale = chart.options.scales!.x!;
+        xScale.min = Math.max(0, tmax - win);
+        xScale.max = Math.max(win, tmax);
+      }
       chart.update("none");
       animationId = requestAnimationFrame(updateChart);
     };
@@ -218,6 +241,17 @@ export function ChartPanel({
           </span>
         </div>
         <div className="swd-chart-actions">
+          <label className="swd-chart-window">
+            视窗
+            <input
+              type="number"
+              min={1}
+              max={60}
+              value={windowSec}
+              onChange={(event) => setWindowSec(Number(event.target.value))}
+            />
+            秒
+          </label>
           <button type="button" className="ghost swd-chart-button" onClick={onTogglePaused}>
             {isPaused ? "恢复" : "暂停"}
           </button>
