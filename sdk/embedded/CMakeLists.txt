@@ -5,6 +5,7 @@
 add_library(omniscope_embedded STATIC
     src/trace.c
     src/seqlock.c
+    src/plot_uart.c
     src/instances.c
 )
 add_library(OmniScope::Embedded ALIAS omniscope_embedded)

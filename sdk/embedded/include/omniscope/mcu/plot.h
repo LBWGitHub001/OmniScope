@@ -40,6 +40,8 @@
 #include <stddef.h>
 #include <string.h>
 
+#include "omniscope/mcu/plot_uart.h"
+
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -157,8 +159,11 @@ static inline void omniscope_plot_push(omniscope_plot_t *plot, uint32_t channel,
             omniscope_plot_ch_ = omniscope_plot_channel((plot_ptr), (name));      \
         }                                                                         \
         if (omniscope_plot_ch_ >= 0) {                                            \
+            uint32_t omniscope_plot_ts_ = OMNISCOPE_PLOT_TIMESTAMP_US();           \
             omniscope_plot_push((plot_ptr), (uint32_t)omniscope_plot_ch_,         \
-                                (float)(value), OMNISCOPE_PLOT_TIMESTAMP_US());   \
+                                (float)(value), omniscope_plot_ts_);              \
+            omniscope_plot_uart_stage((uint8_t)omniscope_plot_ch_,                \
+                                      omniscope_plot_ts_, (float)(value));        \
         }                                                                         \
     } while (0)
 
