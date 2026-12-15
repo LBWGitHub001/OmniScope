@@ -20,7 +20,10 @@ sdk/
 │       ├── remote_logger.hpp              # 兼容性头文件别名
 │       ├── marker.hpp                     # ROS 2 兼容 3D Marker 定义 + Fluent Static Builders
 │       ├── mcu/
-│       │   └── mailbox.h                  # 单片机 SWD 纯 C99 迹缓冲与 SeqLock
+│       │   ├── trace.h                    # ISR 迹缓冲
+│       │   ├── seqlock.h                  # 奇偶序号快照
+│       │   ├── plot.h                     # 命名通道 FIFO
+│       │   └── plot_uart.h                # OMSU：UART 只带通道 id
 │       ├── rmbag/                         # 满帧率视觉姿态数据集录放库公共头文件
 │       │   ├── proto.hpp                  # RMB1 数据格式协议 (纳秒对齐、四元数、欧拉角)
 │       │   ├── meta.hpp                   # 录制元信息与统计采集
@@ -36,7 +39,9 @@ sdk/
     │   ├── internal/*.hpp
     │   └── *.cpp
     ├── mcu/                               # MCU 纯 C 实现 (零 CPU 暂停 SWD 通讯)
-    │   └── mailbox.c
+    │   ├── trace.c
+    │   ├── seqlock.c
+    │   └── plot_uart.c
     ├── rmbag/                             # RMBag 数据集读写源码
     │   └── *.cpp
     └── calibration/                       # 标定算法与独立可执行标定节点
@@ -155,7 +160,7 @@ omniscope::plot(msg);
 
 ## 4. 单片机嵌入式调用 (`OmniScope::MCU`)
 
-在 STM32 / FreeRTOS 纯 C 工程中，直接引入头文件并链接 `OmniScope::Embedded`（或把 `instances.c` / `mailbox.c` 加入源列表）：
+在 STM32 / FreeRTOS 纯 C 工程中，直接引入头文件并链接 `OmniScope::Embedded`（或把 `instances.c` / `trace.c` / `seqlock.c` / `plot_uart.c` 加入源列表）：
 
 ```c
 #include "omniscope/mcu/instances.h"

@@ -359,7 +359,7 @@ apps.hub_app.run(host="0.0.0.0", port=8080, no_browser=False, open_path="/") -> 
 
 ### 4.11 `rdbg.swd`
 
-`proto.py` 只处理 OMPL / OMWT 字节。`client.py` 是 OpenOCD telnet。`bandwidth.BandwidthMeter` 计 1 秒流量；`link.SwdLink` 序列化读写；`sampler.Sampler` 负责连接和采样循环。`SerialLink` 与 `Recorder` 仍由 `SwdFeature` 持有。HTTP 路由仍在 `features/swd.py`。
+`proto.py` 只解 OMPL / OMWT。`omsu.py` / `justfloat.py` 解 UART 帧。`client.py` / `link.py` 是 OpenOCD。`sampler.Sampler` 读 plot 表 + FIFO、Watch 轮询。`serial_link.py` 只出字节。`plot_out.emit_swd_plot` 是 SWD/UART 统一出口。`SerialLink` 与 `Recorder` 由 `SwdFeature` 持有。HTTP 仍在 `features/swd.py`。示波数据源 `swd|uart`：uart 时不叠 FIFO；Watch 始终 SWD。OMSU 用 SWD 已读 `plot.channels` 把 id 换成名字；JustFloat 用 `chN`。
 
 ---
 

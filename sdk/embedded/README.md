@@ -14,8 +14,9 @@
   - [3.1 trace 高速迹缓冲](#31-trace-高速迹缓冲)
   - [3.2 seqlock 原子快照](#32-seqlock-原子快照)
   - [3.3 plot 命名通道推送（header-only）](#33-plot-命名通道推送header-only)
-  - [3.4 watch 监视与参数表（header-only）](#34-watch-监视与参数表header-only)
-  - [3.5 共享全局实例](#35-共享全局实例)
+  - [3.4 plot UART（OMSU）](#34-plot-uartomsu)
+  - [3.5 watch 监视与参数表（header-only）](#35-watch-监视与参数表header-only)
+  - [3.6 共享全局实例](#36-共享全局实例)
 - [4. 综合示例（一段代码覆盖全部 API）](#4-综合示例一段代码覆盖全部-api)
 - [5. 与上位机配合](#5-与上位机配合)
 - [6. 构建集成](#6-构建集成)
@@ -38,9 +39,10 @@ flowchart LR
 
 | 组件 | 头文件 | 实现 | 作用 |
 |---|---|---|---|
-| 高速迹缓冲 | `omniscope/mcu/mailbox.h` | `src/mailbox.c` | 4 通道 × 256 点环形采样 + 触发标记（不上前端） |
-| 原子快照 | `omniscope/mcu/mailbox.h` | `src/mailbox.c` | SeqLock 多变量一致性快照 |
+| 高速迹缓冲 | `omniscope/mcu/trace.h` | `src/trace.c` | 4 通道 × 256 点环形采样 + 触发标记（不上前端） |
+| 原子快照 | `omniscope/mcu/seqlock.h` | `src/seqlock.c` | SeqLock 多变量一致性快照 |
 | 命名通道推送 | `omniscope/mcu/plot.h` | header-only | 16 命名通道 × 512 点 FIFO，调用即"发送" |
+| Plot UART | `omniscope/mcu/plot_uart.h` | `src/plot_uart.c` | OMSU：串口只带 u8 id，名字在 `channels[]` |
 | 监视与参数表 | `omniscope/mcu/watch.h` | header-only | 32 项统一表：只读监视 + 大数组 + 滑杆参数 |
 | 共享全局实例 | `omniscope/mcu/instances.h` | `src/instances.c`（weak） | 预定义 `g_omniscope_plot / watch / trace` + 一键初始化 |
 
@@ -53,7 +55,7 @@ flowchart LR
 1. **零停机调试**：上位机经 OpenOCD telnet（`mdw`/`mwv`/`mww`）直接访问 SRAM，CPU 全程运行，ISR 不打断。
 2. **ELF 符号自动发现**：固件按约定命名全局变量 `g_omniscope_plot` / `g_omniscope_watch`，上位机从 ELF 符号表取地址，无需手填。业务全局量目录来自 `nm -l` 的 `application/` `bsp/` `components/`。
 3. **在线调参**：`watch` PARAM 项上位机滑杆按宽度 `mwb`/`mwh`/`mww` 直写变量，固件零干预。
-4. **波形推送**：`OMNISCOPE_PLOT` 一行写入命名通道 FIFO；上位机按单调序号排空并回写 `read_seq`，固件据此统计 `dropped`（被覆盖的未读点数）。
+4. **波形推送**：`OMNISCOPE_PLOT` 按名推入 SRAM FIFO，同时 stage 到 UART。对照表就是 `g_omniscope_plot.channels[]`，id = 下标 0..15。Host 用 SWD 读表；UART 只带 u8 id（OMSU）。JustFloat 仅 Host 兼容无名固件。
 5. **变量监视**：Watch 轮询集（打标项 + 用户勾选）占用预留配额；大数组版本号变化才分块拉 payload。
 6. **瞬态抓取**：1kHz+ ISR 中向 trace 环写 4 通道采样，`omniscope_trace_trigger` 打触发标记。Host 前端不展示 trace。
 7. **带宽调度**：Watch 预留约 2 KB/s，剩余动态给 plot 排空。总额度默认 8 KB/s。
@@ -166,16 +168,37 @@ static inline void omniscope_plot_push(omniscope_plot_t *plot, uint32_t channel,
 OMNISCOPE_PLOT(plot_ptr, name, value);
 ```
 
-通道索引缓存于函数内 `static` 变量，首次调用自动注册通道，之后仅一次 FIFO push；时间戳取自 `OMNISCOPE_PLOT_TIMESTAMP_US()`。
+通道索引缓存于函数内 `static` 变量，首次调用自动注册通道，之后写入 SRAM FIFO 并 `omniscope_plot_uart_stage`；时间戳取自 `OMNISCOPE_PLOT_TIMESTAMP_US()`。UART 未 bind 时 stage 直接返回。
 
 **Example**
 
 ```c
 OMNISCOPE_PLOT(&g_omniscope_plot, "gimbal.yaw", yaw_deg);
 OMNISCOPE_PLOT(&g_omniscope_plot, "gimbal.pitch", pitch_deg);
+omniscope_plot_uart_flush();
 ```
 
-### 3.4 watch 监视与参数表（header-only）
+### 3.4 plot UART（OMSU）
+
+对照表就是已有 `g_omniscope_plot.channels[]`，id = 下标 0..15。Host 经 SWD `mdw` 读表；UART **不再发名字**。
+
+帧：
+
+```
+"OMSU" | 0x02 | n:u8 | ts_us:u32 | n × (id:u8, f32)
+```
+
+SDK 双缓冲。工程填 `omniscope_uart_ops_t`（`write` / `ready`），SDK 不含 HAL。`ready()` 为假则丢这一拍。
+
+```c
+omniscope_plot_uart_bind(&kOps);  /* 工程实现 write/ready，例如 huart DMA */
+OMNISCOPE_PLOT(&g_omniscope_plot, "accel.lin.x", x);
+omniscope_plot_uart_flush();
+```
+
+无名固件仍可发 JustFloat（`n×f32` + `00 00 80 7F`）；Host 用 `chN`，不要和 OMSU 混在同一口。
+
+### 3.5 watch 监视与参数表（header-only）
 
 ```c
 #include <omniscope/mcu/watch.h>
@@ -274,10 +297,10 @@ static inline uint8_t omniscope_type_size(uint8_t elem_type);
 
 **Returns** — 类型字节数（1/2/4），非法类型返回 0。
 
-### 3.5 共享全局实例
+### 3.6 共享全局实例
 
 ```c
-#include <omniscope/mcu/instances.h>   /* 内含 mailbox.h / plot.h / watch.h */
+#include <omniscope/mcu/instances.h>   /* 内含 plot.h / watch.h / trace.h / seqlock.h */
 ```
 
 SDK 在 `src/instances.c` 中以 weak 符号预定义三个实例，应用层零定义直接使用：
@@ -315,7 +338,7 @@ static inline void omniscope_embedded_init(void);
  * HAL_GetTick 为 1ms 分辨率, 需要真微秒可改用 DWT->CYCCNT / (SystemCoreClock/1MHz) */
 #define OMNISCOPE_PLOT_TIMESTAMP_US() (HAL_GetTick() * 1000U)
 
-/* instances.h 内含 mailbox/plot/watch 头文件, 并以 weak 符号预定义
+/* instances.h 内含 plot/watch/trace/seqlock, 并以 weak 符号预定义
  * g_omniscope_trace / g_omniscope_plot / g_omniscope_watch
  * (约定符号名, 上位机自动发现 plot/watch), 应用层无需自行定义 */
 #include <omniscope/mcu/instances.h>
@@ -332,11 +355,13 @@ static float      g_echo[8][8];           /* watch 大数组: 版本门控热图
 volatile float g_pos_x = 0, g_pos_y = 0, g_pos_z = 0;
 
 static int s_echo_idx = -1;               /* echo 在 watch 表中的索引 */
+/* static const omniscope_uart_ops_t kOps = { write, ready }; 工程填 HAL */
 
 /* ============ 3. 初始化: 外设就绪后、任务启动前调用一次 ============ */
 static void OmniDemo_Init(void)
 {
     omniscope_embedded_init();
+    omniscope_plot_uart_bind(&kOps);  /* 可选；不绑则只走 SWD FIFO */
 
     /* seqlock */
     omniscope_seqlock_init(&s_snapshot_lock);
@@ -375,6 +400,7 @@ static void OmniDemo_Loop(void)
         s_plot_div = 0;
         OMNISCOPE_PLOT(&g_omniscope_plot, "gimbal.yaw", g_yaw_deg);
         OMNISCOPE_PLOT(&g_omniscope_plot, "pid.kp", g_pid_kp);
+        omniscope_plot_uart_flush();
     }
 
     /* 4.5 大数组更新 + touch 版本号 (10Hz 节流): host 仅在版本变化后重拉 payload */
@@ -430,7 +456,7 @@ openocd -f stm32f4discovery.cfg
 # 3. 浏览器打开 http://127.0.0.1:8080/ 进入 SWD 页, 选择工程目录定位最新 ELF
 ```
 
-上位机 `swd.py` 自动解析 ELF 符号 `g_omniscope_plot` / `g_omniscope_watch`。SWD 页左中右：示波设置 / 曲线 / Watch。Watch 预留约 2 KB/s，剩余给 plot 排空。
+上位机 `swd.py` 自动解析 ELF 符号 `g_omniscope_plot` / `g_omniscope_watch`。SWD 页左中右：示波设置 / 曲线 / Watch。示波数据源可选 SWD FIFO 或串口（OMSU / JustFloat）。Watch 始终走 SWD。Watch 预留约 2 KB/s，剩余给 plot 排空。
 
 **固件侧注意事项**：
 
@@ -440,7 +466,7 @@ openocd -f stm32f4discovery.cfg
 
 ## 6. 构建集成
 
-纯 C99、零第三方依赖；`plot.h` / `watch.h` 为 header-only，仅 `mailbox.h` 对应一个 `src/mailbox.c`。
+纯 C99、零第三方依赖；`plot.h` / `watch.h` 为 header-only，`trace.c` / `seqlock.c` / `plot_uart.c` / `instances.c` 进静态库。
 
 **方式 A：CMake 链接目标（推荐）**
 
@@ -452,7 +478,11 @@ target_link_libraries(your_mcu_firmware PRIVATE OmniScope::Embedded)
 **方式 B：直接加入源文件列表**
 
 ```cmake
-target_sources(your_mcu_firmware PRIVATE path/to/OmniScope/sdk/embedded/src/mailbox.c)
+target_sources(your_mcu_firmware PRIVATE
+    path/to/OmniScope/sdk/embedded/src/trace.c
+    path/to/OmniScope/sdk/embedded/src/seqlock.c
+    path/to/OmniScope/sdk/embedded/src/plot_uart.c
+    path/to/OmniScope/sdk/embedded/src/instances.c)
 target_include_directories(your_mcu_firmware PRIVATE path/to/OmniScope/sdk/embedded/include)
 ```
 

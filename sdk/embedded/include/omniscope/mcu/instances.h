@@ -10,6 +10,7 @@
 #define OMNISCOPE_MCU_INSTANCES_H
 
 #include "omniscope/mcu/plot.h"
+#include "omniscope/mcu/seqlock.h"
 #include "omniscope/mcu/trace.h"
 #include "omniscope/mcu/watch.h"
 
