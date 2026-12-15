@@ -17,7 +17,6 @@ from __future__ import annotations
 
 import base64
 import json
-import struct
 import time
 from pathlib import Path
 from typing import Dict, List, Optional
@@ -531,16 +530,7 @@ class SwdFeature(Feature):
 
         try:
             data = encode_scalar(entry["elem_type"], v)
-            if len(data) == 4:
-                word = struct.unpack("<I", data)[0]
-                self.link.mww(entry["ptr"], word, "u32")
-            else:
-                # sub-word read-modify-write on the aligned containing word
-                base = entry["ptr"] & ~0x3
-                off = entry["ptr"] - base
-                merged = bytearray(self.link.read(base, 4))
-                merged[off:off + len(data)] = data
-                self.link.mww(base, struct.unpack("<I", bytes(merged))[0], "u32")
+            self.link.write(entry["ptr"], data)
         except Exception as exc:
             send_json(handler, {"ok": False, "error": str(exc)}, code=500)
             return

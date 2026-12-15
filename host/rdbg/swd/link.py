@@ -5,7 +5,7 @@ from __future__ import annotations
 import threading
 from contextlib import contextmanager
 
-from .client import mdw_watch, mww_write, read_block
+from .client import mdw_watch, mem_write, mww_write, read_block
 
 
 class SwdLink:
@@ -87,3 +87,13 @@ class SwdLink:
             result = mww_write(self._client, addr, val, fmt)
         self.meter.add(4)
         return result
+
+    def write(self, addr, data):
+        """按 1/2/4 字节宽度写，走 ``mwb``/``mwh``/``mww``。
+
+        @param addr: 目标地址。
+        @param data: 小端载荷。
+        """
+        with self._lock:
+            mem_write(self._client, addr, data)
+        self.meter.add(len(data))

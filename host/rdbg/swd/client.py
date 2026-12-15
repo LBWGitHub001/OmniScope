@@ -379,6 +379,7 @@ class OpenOcdTelnet:
 
 
 _MDW_LINE = re.compile(r"(0x[0-9a-fA-F]+):\s+((?:[0-9a-fA-F]{8}\s*)+)")
+_MDB_LINE = re.compile(r"(0x[0-9a-fA-F]+):\s+((?:[0-9a-fA-F]{2}(?:\s+|$))+)")
 
 
 def parse_mdw(response: str, expect_words: int) -> List[int]:
@@ -398,6 +399,32 @@ def parse_mdw(response: str, expect_words: int) -> List[int]:
     if len(words) < expect_words:
         raise RuntimeError(f"mdw returned {len(words)} words, expected {expect_words}: {response!r}")
     return words[:expect_words]
+
+
+def parse_mdb(response: str, expect_bytes: int) -> bytes:
+    """解析 OpenOCD ``mdb`` 输出为字节。
+
+    @param response: telnet 原文。
+    @param expect_bytes: 期望字节数。
+    @return: 小端载荷。
+    """
+    out = bytearray()
+    cleaned = _clean_text(response).replace("\x00", "")
+    for raw in cleaned.splitlines():
+        line = raw.strip()
+        if not line:
+            continue
+        if re.search(r"\b(error|fail|unable|invalid)\b", line, re.I) and "0x" not in line.lower():
+            raise RuntimeError(f"mdb error: {line}")
+        m = _MDB_LINE.search(line)
+        if not m:
+            continue
+        out.extend(int(b, 16) for b in m.group(2).split())
+    if len(out) < expect_bytes:
+        raise RuntimeError(
+            f"mdb returned {len(out)} bytes, expected {expect_bytes}: {response!r}"
+        )
+    return bytes(out[:expect_bytes])
 
 
 def words_for(size: int) -> int:
@@ -445,6 +472,30 @@ def mww_write(client: OpenOcdTelnet, addr: int, val: int | float | str, fmt: str
     return val_int
 
 
+def mem_write(client: OpenOcdTelnet, addr: int, data: bytes) -> None:
+    """按载荷宽度调用 OpenOCD ``mww``/``mwh``/``mwb``，不读改写邻接字节。
+
+    U8/U16 不能走 ``mww``：整字读改写会盖掉同字内其它变量，且部分探针对
+    非整字宽度的 ``mww`` 写不进 SRAM。
+
+    @param client: OpenOCD telnet。
+    @param addr: 目标地址，无需 4 字节对齐。
+    @param data: 1/2/4 字节小端载荷。
+    """
+    n = len(data)
+    if n == 4:
+        cmd = f"mww 0x{addr:08X} 0x{struct.unpack('<I', data)[0]:08X}"
+    elif n == 2:
+        cmd = f"mwh 0x{addr:08X} 0x{struct.unpack('<H', data)[0]:04X}"
+    elif n == 1:
+        cmd = f"mwb 0x{addr:08X} 0x{data[0]:02X}"
+    else:
+        raise RuntimeError(f"unsupported write width {n}")
+    resp, _ = client.cmd(cmd)
+    if any(k in resp.lower() for k in ("error", "fail", "unable", "invalid")):
+        raise RuntimeError(f"{cmd.split()[0]} write failed: {resp}")
+
+
 BLOCK_CHUNK_BYTES = 256
 
 
@@ -458,6 +509,12 @@ def read_block(client: OpenOcdTelnet, addr: int, nbytes: int,
     """
     if nbytes <= 0:
         return b""
+    if nbytes < 4:
+        resp, _ = client.cmd(f"mdb 0x{addr:08X} {nbytes}")
+        data = parse_mdb(resp, nbytes)
+        if on_bytes is not None:
+            on_bytes(nbytes)
+        return data
     total_words = (nbytes + 3) // 4
     words: List[int] = []
     done = 0
