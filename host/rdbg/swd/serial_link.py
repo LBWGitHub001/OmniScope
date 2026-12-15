@@ -101,8 +101,15 @@ class _PosixSerial:
 
 
 class SerialLink:
-    def __init__(self, publish_cb: Callable[[dict], None]) -> None:
+    """只出字节。OMSU / JustFloat 解码不在这里。"""
+
+    def __init__(
+        self,
+        publish_cb: Callable[[dict], None],
+        on_rx: Optional[Callable[[bytes], None]] = None,
+    ) -> None:
         self.publish = publish_cb
+        self.on_rx = on_rx
         self.lock = threading.Lock()
         self.ser = None
         self.stop_ev = threading.Event()
@@ -189,6 +196,8 @@ class SerialLink:
                 return
             if not chunk:
                 continue
+            if self.on_rx is not None:
+                self.on_rx(chunk)
             self.publish({
                 "type": "serial",
                 "dir": "rx",

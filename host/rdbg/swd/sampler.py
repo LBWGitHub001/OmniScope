@@ -16,6 +16,7 @@ from .client import (
     resolve_symbol,
     tcp_open,
 )
+from .plot_out import emit_swd_plot
 from .proto import (
     PLOT_CHANNEL_SIZE,
     PLOT_HEADER_SIZE,
@@ -298,8 +299,14 @@ class Sampler:
             self.watch_values[entry["name"]] = row
         self.owner.publish(row)
 
+    def plot_name_map(self) -> dict:
+        """SWD 已读的 plot.channels：id → 名字。"""
+        return {c["index"]: c["name"] for c in self.plot_channels}
+
     def _tick_plot(self) -> None:
-        """Plot 吃 Watch 预留之外的剩余带宽。"""
+        """Plot 吃 Watch 预留之外的剩余带宽。数据源为 uart 时不排空 FIFO。"""
+        if getattr(self.owner, "plot_source", "swd") == "uart":
+            return
         if not self.plot_ok or not self.meter.budget_ok(
             PLOT_HEADER_SIZE, self.owner.rate_limit_bps
         ):
@@ -350,12 +357,12 @@ class Sampler:
             self.plot_last_seq = consumed
             self.plot_dropped += skipped
             dropped = self.plot_dropped
-        self.owner.publish({
-            "type": "swd_plot",
-            "channels": {c["index"]: c["name"] for c in self.plot_channels},
-            "points": [[ch, ts, val] for (_seq, ch, ts, val) in points],
-            "dropped": dropped,
-        })
+        emit_swd_plot(
+            self.owner.publish,
+            self.plot_name_map(),
+            [[ch, ts, val] for (_seq, ch, ts, val) in points],
+            dropped,
+        )
 
     def _tick_array(self) -> None:
         """Watch 数组分块拉取，同样占用 WATCH_RESERVE_BPS。"""
