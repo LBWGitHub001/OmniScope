@@ -27,7 +27,10 @@ from ..swd.client import (
     list_data_symbols,
     resolve_symbol,
 )
+from ..swd.justfloat import JustFloatDecoder
 from ..swd.link import SwdLink
+from ..swd.omsu import OmsuDecoder
+from ..swd.plot_out import emit_swd_plot
 from ..swd.recorder import Recorder
 from ..swd.sampler import MAX_ARRAY_BYTES, Sampler
 from ..swd.serial_link import SerialLink, parse_hex_payload
@@ -66,13 +69,17 @@ class SwdFeature(Feature):
         self.latest: Dict[str, dict] = {}
         self.stats = Stats()
         self.rate_limit_bps = DEFAULT_RATE_LIMIT_BPS
+        self.plot_source = "swd"
+        self.justfloat_n = 8
         self.meter = BandwidthMeter()
         self.link = SwdLink(self.meter)
         self.sampler = Sampler(self, self.link, self.meter)
+        self._omsu = OmsuDecoder()
+        self._justfloat = JustFloatDecoder()
 
         log_dir = Path.cwd() / "logs" / "swd"
         self.recorder = Recorder(log_dir)
-        self.serial = SerialLink(self.publish)
+        self.serial = SerialLink(self.publish, self._on_uart_bytes)
 
     def attach(self, shell):
         p = getattr(self, "api_prefix", f"/api/{self.id}")
@@ -131,6 +138,26 @@ class SwdFeature(Feature):
             except Exception:
                 pass
 
+    def _on_uart_bytes(self, chunk: bytes) -> None:
+        """串口字节：优先 OMSU，否则 JustFloat；用 SWD 已读名字换 id。"""
+        if self.plot_source != "uart":
+            return
+        omsu_frames = self._omsu.feed(chunk)
+        if omsu_frames:
+            names = self.sampler.plot_name_map()
+            for frame in omsu_frames:
+                channels = {}
+                points = []
+                for ch, ts, val in frame["points"]:
+                    channels[ch] = names.get(ch, f"ch{ch}")
+                    points.append([ch, ts, val])
+                emit_swd_plot(self.publish, channels, points)
+            return
+        for values in self._justfloat.feed(chunk, self.justfloat_n):
+            channels = {i: f"ch{i}" for i in range(len(values))}
+            points = [[i, 0, value] for i, value in enumerate(values)]
+            emit_swd_plot(self.publish, channels, points)
+
     @staticmethod
     def _hex(addr: Optional[int]) -> Optional[str]:
         return f"0x{addr:08X}" if addr is not None else None
@@ -169,6 +196,9 @@ class SwdFeature(Feature):
                 },
                 "recording": bool(self.recorder and self.recorder.active),
                 "log": self.recorder.path.name if self.recorder and self.recorder.path else "",
+                "plot_source": self.plot_source,
+                "justfloat_n": self.justfloat_n,
+                "serial": self.serial.status(),
             }
 
     def set_phase(self, phase: str, message: str, reset_stats: bool = False) -> None:
@@ -202,6 +232,19 @@ class SwdFeature(Feature):
                 if bps < 512 or bps > 1048576:
                     raise ValueError("rate_limit_bps must be in [512, 1048576]")
                 self.rate_limit_bps = bps
+            if "plot_source" in body and body["plot_source"]:
+                source = str(body["plot_source"])
+                if source not in ("swd", "uart"):
+                    raise ValueError("plot_source must be swd or uart")
+                if source != self.plot_source:
+                    self.plot_source = source
+                    self._omsu.reset()
+                    self._justfloat.reset()
+            if "justfloat_n" in body and body["justfloat_n"] is not None:
+                n = int(body["justfloat_n"])
+                if n < 1 or n > 16:
+                    raise ValueError("justfloat_n must be in [1, 16]")
+                self.justfloat_n = n
         self.publish({"type": "state", **self.snapshot()})
 
     def add_symbol(self, name: str) -> None:
@@ -322,6 +365,8 @@ class SwdFeature(Feature):
     def _handle_serial_open(self, handler):
         body = json_body(handler)
         try:
+            self._omsu.reset()
+            self._justfloat.reset()
             st = self.serial.open(str(body.get("port", "")), int(body.get("baud", 115200)))
             send_json(handler, st)
         except Exception as exc:
