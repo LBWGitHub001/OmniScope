@@ -1,9 +1,14 @@
-import { useEffect, useRef, type MutableRefObject, type ReactNode } from "react";
+import { useEffect, useRef, useState, type MutableRefObject, type ReactNode } from "react";
 import { Chart, LineController, LineElement, PointElement, LinearScale, Legend } from "chart.js";
+import zoomPlugin from "chartjs-plugin-zoom";
+import Hammer from "hammerjs";
 import type { HistoryPoint } from "./types";
 import { COLORS } from "./swdUtils";
 
-Chart.register(LineController, LineElement, PointElement, LinearScale, Legend);
+Chart.register(LineController, LineElement, PointElement, LinearScale, Legend, zoomPlugin);
+(window as unknown as { Hammer: typeof Hammer }).Hammer = Hammer;
+
+type ZoomChart = Chart & { resetZoom: () => void };
 
 type ChartPanelProps = {
   channels: Record<number, string>;
@@ -25,23 +30,47 @@ export function ChartPanel({
   children,
 }: ChartPanelProps) {
   const chartCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const chartRef = useRef<ZoomChart | null>(null);
   const plottedRef = useRef(plotPlotted);
   plottedRef.current = plotPlotted;
   const visibleRef = useRef(new Set<string>());
   visibleRef.current = new Set(Object.values(channels).filter(Boolean));
+  const mouseX = useRef(0);
+  const t0Ref = useRef<number | null>(null);
+  const manualRef = useRef(false);
+  const [manual, setManual] = useState(false);
+
+  const beginManualView = () => {
+    if (manualRef.current) return;
+    manualRef.current = true;
+    setManual(true);
+  };
+
+  const resetView = () => {
+    manualRef.current = false;
+    setManual(false);
+    chartRef.current?.resetZoom();
+  };
+
+  const clearAll = () => {
+    t0Ref.current = null;
+    resetView();
+    onClear();
+  };
 
   useEffect(() => {
     if (!chartCanvasRef.current) return;
-    const ctx = chartCanvasRef.current.getContext("2d");
+    const canvas = chartCanvasRef.current;
+    const ctx = canvas.getContext("2d");
     if (!ctx) return;
 
-    const computed = getComputedStyle(chartCanvasRef.current);
+    const computed = getComputedStyle(canvas);
     const tickColor = computed.getPropertyValue("--muted").trim() || "#8b929e";
     const gridColor = computed.getPropertyValue("--hairline").trim() || "#252a32";
     const legendColor = computed.getPropertyValue("--text-strong").trim() || "#e6e9ee";
     const monoFont = computed.getPropertyValue("--mono").trim() || "monospace";
 
-    const chart = new Chart(ctx, {
+    const chart = new Chart(canvas, {
       type: "line",
       data: { datasets: [] },
       options: {
@@ -80,25 +109,68 @@ export function ChartPanel({
               pointStyle: "circle",
             },
           },
+          zoom: {
+            pan: {
+              enabled: true,
+              mode: "x",
+              overScaleMode: "y",
+              onPanStart: () => {
+                beginManualView();
+              },
+            },
+            zoom: {
+              wheel: { enabled: true },
+              pinch: { enabled: true },
+              // 指针在 Y 轴附近滚轮缩纵轴，否则缩时间轴。与 Watch 时序图同一套。
+              mode: () => {
+                const axisLeft = chartRef.current?.chartArea?.left ?? 50;
+                return mouseX.current < axisLeft + 8 ? "y" : "x";
+              },
+              overScaleMode: "y",
+              onZoomStart: () => {
+                beginManualView();
+              },
+            },
+            limits: { x: { min: 0 } },
+          },
         },
       },
-    });
+    }) as ZoomChart;
+    chartRef.current = chart;
+
+    const onMove = (event: MouseEvent) => {
+      const rect = canvas.getBoundingClientRect();
+      mouseX.current = event.clientX - rect.left;
+    };
+    const onDblClick = () => {
+      resetView();
+    };
+    canvas.addEventListener("mousemove", onMove);
+    canvas.addEventListener("dblclick", onDblClick);
 
     let animationId = 0;
     const updateChart = () => {
       const visible = visibleRef.current;
       const plotted = plottedRef.current;
       const wanted: { label: string; borderColor: string; data: { x: number; y: number }[] }[] = [];
+      if (t0Ref.current == null) {
+        for (const name of Object.keys(plotHistoryRef.current)) {
+          const first = plotHistoryRef.current[name]?.[0];
+          if (!first) continue;
+          t0Ref.current =
+            t0Ref.current == null ? first.t : Math.min(t0Ref.current, first.t);
+        }
+      }
+      const t0 = t0Ref.current || 0;
       Object.keys(plotHistoryRef.current).forEach((name, index) => {
         if (!visible.has(name) || plotted[name] === false) return;
         const history = plotHistoryRef.current[name] || [];
         if (history.length === 0) return;
-        const start = history[0]?.t || 0;
         const color = COLORS[(index + 4) % COLORS.length];
         wanted.push({
           label: name,
           borderColor: color,
-          data: history.map((point) => ({ x: point.t - start, y: point.v })),
+          data: history.map((point) => ({ x: point.t - t0, y: point.v })),
         });
       });
 
@@ -129,7 +201,10 @@ export function ChartPanel({
     animationId = requestAnimationFrame(updateChart);
     return () => {
       cancelAnimationFrame(animationId);
+      canvas.removeEventListener("mousemove", onMove);
+      canvas.removeEventListener("dblclick", onDblClick);
       chart.destroy();
+      chartRef.current = null;
     };
   }, [plotHistoryRef]);
 
@@ -138,13 +213,18 @@ export function ChartPanel({
       <div className="swd-chart-toolbar">
         <div className="swd-chart-heading">
           <span className="swd-chart-title">示波</span>
-          <span className="mono swd-chart-subtitle">Plot FIFO</span>
+          <span className="mono swd-chart-subtitle">
+            {manual ? "视窗已锁定" : "滚轮缩放 · 拖动平移 · 双击复位"}
+          </span>
         </div>
         <div className="swd-chart-actions">
           <button type="button" className="ghost swd-chart-button" onClick={onTogglePaused}>
             {isPaused ? "恢复" : "暂停"}
           </button>
-          <button type="button" className="ghost swd-chart-button" onClick={onClear}>
+          <button type="button" className="ghost swd-chart-button" onClick={resetView}>
+            复位视窗
+          </button>
+          <button type="button" className="ghost swd-chart-button" onClick={clearAll}>
             清空波形
           </button>
         </div>
