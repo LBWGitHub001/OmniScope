@@ -10,10 +10,10 @@ Chart.register(LineController, LineElement, PointElement, LinearScale, Legend, z
 
 type ZoomChart = Chart & { resetZoom: () => void };
 
-/** 未锁定时 X 轴跟随的默认秒数，与 Watch 时序图一致。 */
-const DEFAULT_WINDOW_S = 10;
-/** 缓冲比视窗更长，便于平移回看。 */
-const HISTORY_HOLD_S = 60;
+/** 未锁定时 X 轴跟随的默认秒数。 */
+const DEFAULT_WINDOW_S = 100;
+/** 缓冲至少覆盖当前视窗。 */
+const HISTORY_HOLD_S = 100;
 
 type ChartPanelProps = {
   channels: Record<number, string>;
@@ -170,7 +170,7 @@ export function ChartPanel({
         }
       }
       const t0 = t0Ref.current || 0;
-      const holdBefore = Date.now() / 1000 - HISTORY_HOLD_S;
+      const holdBefore = Date.now() / 1000 - Math.max(HISTORY_HOLD_S, windowRef.current);
       Object.keys(plotHistoryRef.current).forEach((name, index) => {
         const history = plotHistoryRef.current[name] || [];
         while (history.length > 0 && history[0].t < holdBefore) {
@@ -246,7 +246,7 @@ export function ChartPanel({
             <input
               type="number"
               min={1}
-              max={60}
+              max={300}
               value={windowSec}
               onChange={(event) => setWindowSec(Number(event.target.value))}
             />
