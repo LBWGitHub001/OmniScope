@@ -150,6 +150,17 @@ def _is_app_source(loc: str) -> bool:
     return any(marker in padded for marker in _APP_PATH_MARKERS)
 
 
+def _app_relpath(loc: str) -> str:
+    """nm 源路径里截出 application/bsp/components 起的相对路径。"""
+    path = loc.split(":", 1)[0].replace("\\", "/")
+    padded = path if path.startswith("/") else "/" + path
+    for marker in _APP_PATH_MARKERS:
+        idx = padded.find(marker)
+        if idx >= 0:
+            return padded[idx + 1:]
+    return Path(path).name if path else ""
+
+
 def list_data_symbols(elf: Path, query: str = "", limit: int = 0) -> List[dict]:
     """列出业务全局量（application/bsp/components 的 .data/.bss）。
 
@@ -180,9 +191,12 @@ def list_data_symbols(elf: Path, query: str = "", limit: int = 0) -> List[dict]:
             continue
         if not _is_app_source(loc):
             continue
-        if needle and needle not in name.lower() and needle not in loc.lower():
+        # 只搜符号名和业务相对路径，不要用绝对路径：工程目录名
+        # （如 test_gimbal）会让任意查询都命中。
+        rel = _app_relpath(loc)
+        source = Path(rel).name if rel else ""
+        if needle and needle not in name.lower() and needle not in rel.lower():
             continue
-        source = Path(loc.split(":")[0]).name if loc else ""
         size = int(size_s, 16) or DEFAULT_BYTES
         rows.append({
             "name": name,

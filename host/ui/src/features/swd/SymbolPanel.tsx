@@ -174,7 +174,15 @@ export function SymbolPanel({
   onParamWrite,
 }: SymbolPanelProps) {
   const taggedAddrs = new Set(watchEntries.map((entry) => entry.ptr));
-  const visibleMatches = matches.filter((match) => !taggedAddrs.has(match.addr));
+  const needle = search.trim().toLowerCase();
+  const visibleMatches = matches.filter((match) => {
+    if (taggedAddrs.has(match.addr)) return false;
+    if (!needle) return true;
+    return (
+      match.name.toLowerCase().includes(needle) ||
+      (match.file || "").toLowerCase().includes(needle)
+    );
+  });
 
   return (
     <aside className="swd-symbol-panel" aria-label="Watch">
