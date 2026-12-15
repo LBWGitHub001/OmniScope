@@ -7,8 +7,7 @@ import {
   LinearScale,
   Legend,
 } from "chart.js";
-import zoomPlugin from "chartjs-plugin-zoom";
-import Hammer from "hammerjs";
+import { installChartZoom } from "../chartZoom";
 import { compileExpr } from "./expr";
 import type { Scene3DStats } from "./Scene3DView";
 import type { XyCurve } from "./XyPane";
@@ -48,8 +47,8 @@ function parseReplayRow(row: number[]): PlotSample {
   return { pub_ns: ns, mark_ns: ns, y: row[1] };
 }
 
-Chart.register(LineController, LineElement, PointElement, LinearScale, Legend, zoomPlugin);
-(window as unknown as { Hammer: typeof Hammer }).Hammer = Hammer;
+Chart.register(LineController, LineElement, PointElement, LinearScale, Legend);
+installChartZoom();
 
 type WorkbenchDataOptions = {
   panels: PanelState[];

@@ -456,7 +456,7 @@ openocd -f stm32f4discovery.cfg
 # 3. 浏览器打开 http://127.0.0.1:8080/ 进入 SWD 页, 选择工程目录定位最新 ELF
 ```
 
-上位机 `swd.py` 自动解析 ELF 符号 `g_omniscope_plot` / `g_omniscope_watch`。SWD 页左中右：示波设置 / 曲线 / Watch。示波数据源可选 SWD FIFO 或串口（OMSU / JustFloat）。Watch 始终走 SWD。Watch 预留约 2 KB/s，剩余给 plot 排空。
+上位机 `swd.py` 自动解析 ELF 符号 `g_omniscope_plot` / `g_omniscope_watch`。SWD 页左中右：示波设置 / 曲线 / Watch。示波默认串口（OMSU / JustFloat），也可改 SWD FIFO。UART 路径每拍必须 `omniscope_plot_uart_flush()`。名字仍 SWD 读 `channels[]`；JustFloat 显示 `chN`。Watch 始终走 SWD。Watch 预留约 2 KB/s，剩余给 plot 排空。
 
 **固件侧注意事项**：
 

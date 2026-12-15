@@ -4,7 +4,8 @@ import { useInstance } from "../../shared/instance";
 import { useSSE } from "../../shared/useSSE";
 import { SwdTopBar } from "./SwdTopBar";
 import { SymbolPanel } from "./SymbolPanel";
-import { ChartPanel } from "./ChartPanel";
+import { ChartPanel, DEFAULT_HISTORY_S, DEFAULT_WINDOW_S } from "./ChartPanel";
+import { loadPlotPrefs, savePlotPrefs, type PlotViewMode } from "./plotPrefs";
 import { decodeArrayPayload } from "./swdUtils";
 import type {
   ElfMatch,
@@ -207,12 +208,17 @@ export function SwdPage() {
   const historyRef = useRef<Record<string, HistoryPoint[]>>({});
   const [sparklines, setSparklines] = useState<Record<string, number[]>>({});
   const [isPaused, setIsPaused] = useState(false);
-  const [plotSource, setPlotSource] = useState<"swd" | "uart">("swd");
+  const [plotSource, setPlotSource] = useState<"swd" | "uart">("uart");
   const [justfloatN, setJustfloatN] = useState(8);
   const [serialPorts, setSerialPorts] = useState<SerialPort[]>([]);
-  const [serialDevice, setSerialDevice] = useState("");
-  const [serialBaud, setSerialBaud] = useState(115200);
+  const [serialDevice, setSerialDevice] = useState(() => loadPlotPrefs()?.port || "");
+  const [serialBaud, setSerialBaud] = useState(() => loadPlotPrefs()?.baud || 115200);
   const [serialOpen, setSerialOpen] = useState(false);
+  const [viewMode, setViewMode] = useState<PlotViewMode>(() => loadPlotPrefs()?.viewMode || "sliding");
+  const [windowSec, setWindowSec] = useState(() => loadPlotPrefs()?.windowSec || DEFAULT_WINDOW_S);
+  const [historySec, setHistorySec] = useState(() => loadPlotPrefs()?.historySec || DEFAULT_HISTORY_S);
+  const userPickedSource = useRef(false);
+  const autoOpenTried = useRef(false);
 
   const fetchSerialPorts = async () => {
     const res = await getJson<{
@@ -231,6 +237,7 @@ export function SwdPage() {
   };
 
   useEffect(() => {
+    if (viewMode === "paused") setIsPaused(true);
     getJson<SwdSnapshot>(`${base}/snapshot`).then((st) => {
       setSnap(st);
       setProjectInput(st.project || "");
@@ -238,7 +245,14 @@ export function SwdPage() {
       setHostInput(st.host || "127.0.0.1");
       setPortInput(st.telnet_port ? String(st.telnet_port) : "");
       if (st.rate_limit_bps) setRateLimitInput(st.rate_limit_bps);
-      if (st.plot_source) setPlotSource(st.plot_source);
+      if (!userPickedSource.current) {
+        setPlotSource("uart");
+        if (st.plot_source !== "uart") {
+          postJson<SwdSnapshot>(`${base}/settings`, { plot_source: "uart" }).then(setSnap);
+        }
+      } else if (st.plot_source) {
+        setPlotSource(st.plot_source);
+      }
       if (st.justfloat_n) setJustfloatN(st.justfloat_n);
       if (st.serial) {
         setSerialOpen(Boolean(st.serial.open));
@@ -265,6 +279,33 @@ export function SwdPage() {
     });
     fetchSerialPorts();
   }, [base]);
+
+  useEffect(() => {
+    if (autoOpenTried.current || serialOpen || !serialDevice || serialPorts.length === 0) return;
+    const prefs = loadPlotPrefs();
+    if (!prefs?.port) return;
+    if (!serialPorts.some((port) => port.device === prefs.port)) return;
+    autoOpenTried.current = true;
+    postJson<{ open: boolean; port?: string; baud?: number; error?: string }>(
+      `${base}/serial/open`,
+      { port: prefs.port, baud: prefs.baud || serialBaud }
+    ).then((res) => {
+      if (res.error) throw new Error(res.error);
+      setSerialOpen(Boolean(res.open));
+      if (res.port) setSerialDevice(res.port);
+      if (res.baud) setSerialBaud(res.baud);
+    });
+  }, [base, serialPorts, serialDevice, serialOpen, serialBaud]);
+
+  useEffect(() => {
+    savePlotPrefs({
+      port: serialDevice,
+      baud: serialBaud,
+      viewMode,
+      windowSec,
+      historySec,
+    });
+  }, [serialDevice, serialBaud, viewMode, windowSec, historySec]);
 
   useEffect(() => {
     if (!pickerOpen) return;
@@ -300,7 +341,10 @@ export function SwdPage() {
         setPlotChNames((prev) => ({ ...prev, ...names }));
       }
       if (typeof state.omniscope?.plot_dropped === "number") setPlotDropped(state.omniscope.plot_dropped);
-      if (state.plot_source) setPlotSource(state.plot_source);
+      if (state.plot_source) {
+        if (userPickedSource.current) setPlotSource(state.plot_source);
+        else setPlotSource("uart");
+      }
       if (state.justfloat_n) setJustfloatN(state.justfloat_n);
       if (state.serial) {
         setSerialOpen(Boolean(state.serial.open));
@@ -339,14 +383,15 @@ export function SwdPage() {
       if (typeof plot.dropped === "number") setPlotDropped(plot.dropped);
       if (!isPaused && Array.isArray(plot.points)) {
         const now = Date.now() / 1000;
-        plot.points.forEach(([channel, _timestamp, value]) => {
+        plot.points.forEach(([channel, timestamp, value]) => {
           const name =
             swdNames[channel] ?? plot.channels?.[String(channel)] ?? `ch${channel}`;
           if (swdNames[channel]) delete plotHistoryRef.current[`ch${channel}`];
           if (!Number.isFinite(value)) return;
           if (!plotHistoryRef.current[name]) plotHistoryRef.current[name] = [];
           const history = plotHistoryRef.current[name];
-          history.push({ t: now, v: value });
+          const t = timestamp ? timestamp / 1e6 : now;
+          history.push({ t, v: value });
         });
       }
     } else if (type === "watch_table") {
@@ -514,6 +559,8 @@ export function SwdPage() {
           onTogglePaused={() => setIsPaused((value) => !value)}
           plotSource={plotSource}
           onPlotSourceChange={(value) => {
+            userPickedSource.current = true;
+            plotHistoryRef.current = {};
             setPlotSource(value);
             saveSettings({ plot_source: value });
           }}
@@ -542,6 +589,14 @@ export function SwdPage() {
             plotHistoryRef.current = {};
             setSparklines({});
           }}
+          plotSource={plotSource}
+          serialOpen={serialOpen}
+          viewMode={viewMode}
+          windowSec={windowSec}
+          historySec={historySec}
+          onViewModeChange={setViewMode}
+          onWindowSecChange={setWindowSec}
+          onHistorySecChange={setHistorySec}
         />
         <SymbolPanel
           snap={snap}

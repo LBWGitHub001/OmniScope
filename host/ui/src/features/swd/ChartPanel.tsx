@@ -1,19 +1,20 @@
-import { useEffect, useRef, useState, type MutableRefObject, type ReactNode } from "react";
+import { useEffect, useRef, useState, type MutableRefObject } from "react";
 import { Chart, LineController, LineElement, PointElement, LinearScale, Legend } from "chart.js";
-import zoomPlugin from "chartjs-plugin-zoom";
-import Hammer from "hammerjs";
+import { installChartZoom, zoomPluginOptions } from "../../shared/chartZoom";
 import type { HistoryPoint } from "./types";
 import { COLORS } from "./swdUtils";
+import type { PlotViewMode } from "./plotPrefs";
 
-Chart.register(LineController, LineElement, PointElement, LinearScale, Legend, zoomPlugin);
-(window as unknown as { Hammer: typeof Hammer }).Hammer = Hammer;
+Chart.register(LineController, LineElement, PointElement, LinearScale, Legend);
+installChartZoom();
 
 type ZoomChart = Chart & { resetZoom: () => void };
 
 /** 未锁定时 X 轴跟随的默认秒数。 */
-const DEFAULT_WINDOW_S = 100;
-/** 缓冲至少覆盖当前视窗。 */
-const HISTORY_HOLD_S = 100;
+export const DEFAULT_WINDOW_S = 100;
+/** 缓冲默认盖住 100s 窗口。 */
+export const DEFAULT_HISTORY_S = 120;
+export const HISTORY_OPTIONS_S = [30, 60, 120, 300];
 /** 每路送进 Chart.js 的上限，1 kHz × 100 s 全画会把页面卡死。 */
 const MAX_DRAW_POINTS = 8000;
 
@@ -42,7 +43,14 @@ type ChartPanelProps = {
   isPaused: boolean;
   onTogglePaused: () => void;
   onClear: () => void;
-  children?: ReactNode;
+  plotSource: "swd" | "uart";
+  serialOpen: boolean;
+  viewMode: PlotViewMode;
+  windowSec: number;
+  historySec: number;
+  onViewModeChange: (mode: PlotViewMode) => void;
+  onWindowSecChange: (value: number) => void;
+  onHistorySecChange: (value: number) => void;
 };
 
 export function ChartPanel({
@@ -52,21 +60,41 @@ export function ChartPanel({
   isPaused,
   onTogglePaused,
   onClear,
-  children,
+  plotSource,
+  serialOpen,
+  viewMode,
+  windowSec,
+  historySec,
+  onViewModeChange,
+  onWindowSecChange,
+  onHistorySecChange,
 }: ChartPanelProps) {
+  const hostRef = useRef<HTMLDivElement | null>(null);
   const chartCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const chartRef = useRef<ZoomChart | null>(null);
   const plottedRef = useRef(plotPlotted);
   plottedRef.current = plotPlotted;
   const visibleRef = useRef(new Set<string>());
   visibleRef.current = new Set(Object.values(channels).filter(Boolean));
+  const channelsRef = useRef(channels);
+  channelsRef.current = channels;
   const mouseX = useRef(0);
   const t0Ref = useRef<number | null>(null);
   const manualRef = useRef(false);
   const [manual, setManual] = useState(false);
-  const [windowSec, setWindowSec] = useState(DEFAULT_WINDOW_S);
+  const viewModeRef = useRef(viewMode);
+  viewModeRef.current = viewMode;
   const windowRef = useRef(windowSec);
   windowRef.current = windowSec;
+  const historyRef = useRef(historySec);
+  historyRef.current = historySec;
+  const pausedRef = useRef(isPaused);
+  pausedRef.current = isPaused;
+  const plotSourceRef = useRef(plotSource);
+  plotSourceRef.current = plotSource;
+  const serialOpenRef = useRef(serialOpen);
+  serialOpenRef.current = serialOpen;
+  const [emptyText, setEmptyText] = useState("");
 
   const beginManualView = () => {
     if (manualRef.current) return;
@@ -86,9 +114,19 @@ export function ChartPanel({
     onClear();
   };
 
+  const pickMode = (mode: PlotViewMode) => {
+    onViewModeChange(mode);
+    if (mode === "paused") {
+      if (!isPaused) onTogglePaused();
+      return;
+    }
+    if (isPaused) onTogglePaused();
+  };
+
   useEffect(() => {
-    if (!chartCanvasRef.current) return;
+    if (!chartCanvasRef.current || !hostRef.current) return;
     const canvas = chartCanvasRef.current;
+    const host = hostRef.current;
     const ctx = canvas.getContext("2d");
     if (!ctx) return;
 
@@ -102,13 +140,14 @@ export function ChartPanel({
       type: "line",
       data: { datasets: [] },
       options: {
-        responsive: true,
+        responsive: false,
         maintainAspectRatio: false,
         animation: false,
         scales: {
           x: {
             type: "linear",
-            display: true,
+            min: 0,
+            max: DEFAULT_WINDOW_S,
             ticks: {
               color: tickColor,
               font: { family: monoFont, size: 10 },
@@ -137,30 +176,7 @@ export function ChartPanel({
               pointStyle: "circle",
             },
           },
-          zoom: {
-            pan: {
-              enabled: true,
-              mode: "x",
-              overScaleMode: "y",
-              onPanStart: () => {
-                beginManualView();
-              },
-            },
-            zoom: {
-              wheel: { enabled: true },
-              pinch: { enabled: true },
-              // 指针在 Y 轴附近滚轮缩纵轴，否则缩时间轴。与 Watch 时序图同一套。
-              mode: () => {
-                const axisLeft = chartRef.current?.chartArea?.left ?? 50;
-                return mouseX.current < axisLeft + 8 ? "y" : "x";
-              },
-              overScaleMode: "y",
-              onZoomStart: () => {
-                beginManualView();
-              },
-            },
-            limits: {},
-          },
+          zoom: zoomPluginOptions({ mouseX, beginManualView }),
         },
       },
     }) as ZoomChart;
@@ -175,6 +191,28 @@ export function ChartPanel({
     };
     canvas.addEventListener("mousemove", onMove);
     canvas.addEventListener("dblclick", onDblClick);
+
+    let lastWidth = 0;
+    let lastHeight = 0;
+    const fit = () => {
+      const width = Math.floor(host.clientWidth);
+      const height = Math.floor(host.clientHeight);
+      if (width < 2 || height < 2) return;
+      if (Math.abs(width - lastWidth) <= 1 && Math.abs(height - lastHeight) <= 1) return;
+      lastWidth = width;
+      lastHeight = height;
+      chart.resize(width, height);
+    };
+    let resizeFrame = 0;
+    const observer = new ResizeObserver(() => {
+      if (resizeFrame) return;
+      resizeFrame = requestAnimationFrame(() => {
+        resizeFrame = 0;
+        fit();
+      });
+    });
+    observer.observe(host);
+    fit();
 
     let animationId = 0;
     const updateChart = () => {
@@ -191,7 +229,15 @@ export function ChartPanel({
       }
       const t0 = t0Ref.current || 0;
       const win = windowRef.current;
-      const holdBefore = Date.now() / 1000 - Math.max(HISTORY_HOLD_S, win);
+      const hold = Math.max(historyRef.current, win);
+      let tmaxAbs = 0;
+      Object.keys(plotHistoryRef.current).forEach((name) => {
+        const history = plotHistoryRef.current[name] || [];
+        if (history.length > 0) {
+          tmaxAbs = Math.max(tmaxAbs, history[history.length - 1].t);
+        }
+      });
+      const holdBefore = tmaxAbs - hold;
       let tmax = 0;
       Object.keys(plotHistoryRef.current).forEach((name) => {
         const history = plotHistoryRef.current[name] || [];
@@ -202,16 +248,34 @@ export function ChartPanel({
           tmax = Math.max(tmax, history[history.length - 1].t - t0);
         }
       });
-      // 数据短于视窗时不要把轴拉满 100 s，否则曲线挤在左缘看起来像没波形。
-      const follow = !manualRef.current;
-      const xmin = follow ? (tmax < win ? 0 : tmax - win) : Number(chart.options.scales!.x!.min);
-      const xmax = follow ? (tmax < win ? Math.max(tmax, 1e-3) : tmax) : Number(chart.options.scales!.x!.max);
+      // 跟随轴与绘图 sliding/centered 同语义；数据短于窗口时铺满，避免 100s 空轴。
+      const mode = viewModeRef.current;
+      const paused = pausedRef.current || mode === "paused";
+      const follow = !manualRef.current && !paused;
+      let xmin = chart.scales.x?.min ?? 0;
+      let xmax = chart.scales.x?.max ?? win;
       if (follow) {
-        const xScale = chart.options.scales!.x!;
-        xScale.min = xmin;
-        xScale.max = xmax;
+        if (mode === "centered") {
+          xmin = tmax - win / 2;
+          xmax = tmax + win / 2;
+        } else if (tmax < win) {
+          xmin = 0;
+          xmax = Math.max(tmax, 1e-3);
+        } else {
+          xmin = tmax - win;
+          xmax = tmax;
+        }
+        chart.options.scales!.x!.min = xmin;
+        chart.options.scales!.x!.max = xmax;
+      } else {
+        xmin = chart.scales.x.min;
+        xmax = chart.scales.x.max;
       }
-      Object.keys(plotHistoryRef.current).forEach((name, index) => {
+      const idByName: Record<string, number> = {};
+      Object.entries(channelsRef.current).forEach(([id, name]) => {
+        if (name) idByName[name] = Number(id);
+      });
+      Object.keys(plotHistoryRef.current).forEach((name) => {
         if (!visible.has(name) || plotted[name] === false) return;
         const history = plotHistoryRef.current[name] || [];
         if (history.length === 0) return;
@@ -223,7 +287,7 @@ export function ChartPanel({
           inView.push({ x, y: point.v });
         }
         if (inView.length === 0) return;
-        const color = COLORS[(index + 4) % COLORS.length];
+        const color = COLORS[(idByName[name] ?? 0) % COLORS.length];
         wanted.push({
           label: name,
           borderColor: color,
@@ -252,18 +316,33 @@ export function ChartPanel({
         };
       });
       chart.update("none");
+      let n = 0;
+      Object.values(plotHistoryRef.current).forEach((history) => {
+        n += history.length;
+      });
+      const source = plotSourceRef.current;
+      const open = serialOpenRef.current;
+      let text = "";
+      if (pausedRef.current && n === 0) text = "已暂停";
+      else if (source === "uart" && !open) text = "未打开串口";
+      else if (n === 0) text = source === "uart" ? "等待串口数据" : "等待固件通道";
+      setEmptyText((prev) => (prev === text ? prev : text));
       animationId = requestAnimationFrame(updateChart);
     };
 
     animationId = requestAnimationFrame(updateChart);
     return () => {
       cancelAnimationFrame(animationId);
+      if (resizeFrame) cancelAnimationFrame(resizeFrame);
+      observer.disconnect();
       canvas.removeEventListener("mousemove", onMove);
       canvas.removeEventListener("dblclick", onDblClick);
       chart.destroy();
       chartRef.current = null;
     };
   }, [plotHistoryRef]);
+
+  const modeShown: PlotViewMode = isPaused ? "paused" : viewMode === "paused" ? "sliding" : viewMode;
 
   return (
     <section className="swd-scope-panel" aria-label="实时示波器">
@@ -275,20 +354,50 @@ export function ChartPanel({
           </span>
         </div>
         <div className="swd-chart-actions">
+          <div className="swd-chart-modes" role="radiogroup" aria-label="显示模式">
+            {(["sliding", "centered", "paused"] as PlotViewMode[]).map((mode) => (
+              <label key={mode} className="swd-chart-mode">
+                <input
+                  type="radio"
+                  name="swd-plot-view-mode"
+                  checked={modeShown === mode}
+                  onChange={() => pickMode(mode)}
+                />
+                {mode === "sliding" ? "滑动" : mode === "centered" ? "居中" : "暂停"}
+              </label>
+            ))}
+          </div>
           <label className="swd-chart-window">
-            视窗
+            窗口
             <input
               type="number"
               min={1}
               max={300}
               value={windowSec}
-              onChange={(event) => setWindowSec(Number(event.target.value))}
+              onChange={(event) => {
+                const next = Number(event.target.value);
+                onWindowSecChange(next);
+                if (next > historySec) {
+                  const bumped = HISTORY_OPTIONS_S.find((item) => item >= next) ?? 300;
+                  onHistorySecChange(bumped);
+                }
+              }}
             />
             秒
           </label>
-          <button type="button" className="ghost swd-chart-button" onClick={onTogglePaused}>
-            {isPaused ? "恢复" : "暂停"}
-          </button>
+          <label className="swd-chart-window">
+            历史
+            <select
+              value={String(historySec)}
+              onChange={(event) => onHistorySecChange(Number(event.target.value))}
+            >
+              {HISTORY_OPTIONS_S.map((item) => (
+                <option key={item} value={String(item)}>
+                  {item} 秒
+                </option>
+              ))}
+            </select>
+          </label>
           <button type="button" className="ghost swd-chart-button" onClick={resetView}>
             复位视窗
           </button>
@@ -299,9 +408,11 @@ export function ChartPanel({
       </div>
 
       <div className="swd-chart-canvas-wrap">
-        <canvas ref={chartCanvasRef} />
+        <div className="swd-chart-canvas-host" ref={hostRef}>
+          <canvas ref={chartCanvasRef} />
+        </div>
+        {emptyText && <div className="swd-chart-empty">{emptyText}</div>}
       </div>
-      {children}
     </section>
   );
 }

@@ -38,6 +38,9 @@ from .base import Feature, json_body, send_json
 
 MAX_SYMBOLS = 64
 DEFAULT_RATE_LIMIT_BPS = 8192
+# 1 kHz OMSU 逐帧 SSE 会把浏览器打满，16ms 合一批。
+PLOT_BATCH_S = 0.016
+PLOT_BATCH_MAX = 256
 
 
 class SwdFeature(Feature):
@@ -69,13 +72,16 @@ class SwdFeature(Feature):
         self.latest: Dict[str, dict] = {}
         self.stats = Stats()
         self.rate_limit_bps = DEFAULT_RATE_LIMIT_BPS
-        self.plot_source = "swd"
+        self.plot_source = "uart"
         self.justfloat_n = 8
         self.meter = BandwidthMeter()
         self.link = SwdLink(self.meter)
         self.sampler = Sampler(self, self.link, self.meter)
         self._omsu = OmsuDecoder()
         self._justfloat = JustFloatDecoder()
+        self._plot_batch_channels: Dict[int, str] = {}
+        self._plot_batch_points: List[list] = []
+        self._plot_batch_mono = 0.0
 
         log_dir = Path.cwd() / "logs" / "swd"
         self.recorder = Recorder(log_dir)
@@ -119,8 +125,19 @@ class SwdFeature(Feature):
                 self.rate_limit_bps = int(config["rate_limit_bps"])
             except (TypeError, ValueError):
                 pass
+        if "plot_source" in config and config["plot_source"]:
+            source = str(config["plot_source"])
+            if source not in ("swd", "uart"):
+                raise ValueError("plot_source must be swd or uart")
+            self.plot_source = source
+        if "justfloat_n" in config and config["justfloat_n"] is not None:
+            n = int(config["justfloat_n"])
+            if n < 1 or n > 16:
+                raise ValueError("justfloat_n must be in [1, 16]")
+            self.justfloat_n = n
 
     def on_stop(self):
+        self._flush_plot_batch()
         self.recorder.stop()
         self.serial.close()
 
@@ -138,26 +155,48 @@ class SwdFeature(Feature):
             except Exception:
                 pass
 
+    def _flush_plot_batch(self) -> None:
+        """把合批点一次性发给前端，避免 1 kHz 打爆 SSE。"""
+        if not self._plot_batch_points:
+            return
+        emit_swd_plot(self.publish, self._plot_batch_channels, self._plot_batch_points)
+        self._plot_batch_channels = {}
+        self._plot_batch_points = []
+        self._plot_batch_mono = 0.0
+
+    def _queue_plot_points(self, channels: Dict[int, str], points: List[list]) -> None:
+        """追加一批点；满 16ms 或 256 点再发射。"""
+        self._plot_batch_channels.update(channels)
+        self._plot_batch_points.extend(points)
+        now = time.monotonic()
+        if self._plot_batch_mono == 0.0:
+            self._plot_batch_mono = now
+        aged = now - self._plot_batch_mono >= PLOT_BATCH_S
+        full = len(self._plot_batch_points) >= PLOT_BATCH_MAX
+        if aged or full:
+            self._flush_plot_batch()
+
     def _on_uart_bytes(self, chunk: bytes) -> None:
         """串口字节：优先 OMSU，否则 JustFloat；用 SWD 已读名字换 id。"""
-        if self.plot_source != "uart":
-            return
-        omsu_frames = self._omsu.feed(chunk)
-        if omsu_frames:
-            names = self.sampler.plot_name_map()
-            for frame in omsu_frames:
-                channels = {}
-                points = []
-                for ch, ts, val in frame["points"]:
-                    name = names.get(ch)
-                    channels[ch] = name if name else f"ch{ch}"
-                    points.append([ch, ts, val])
-                emit_swd_plot(self.publish, channels, points)
-            return
-        for values in self._justfloat.feed(chunk, self.justfloat_n):
-            channels = {i: f"ch{i}" for i in range(len(values))}
-            points = [[i, 0, value] for i, value in enumerate(values)]
-            emit_swd_plot(self.publish, channels, points)
+        with self._swd_lock:
+            if self.plot_source != "uart":
+                return
+            omsu_frames = self._omsu.feed(chunk)
+            if omsu_frames:
+                names = self.sampler.plot_name_map()
+                for frame in omsu_frames:
+                    channels = {}
+                    points = []
+                    for ch, ts, val in frame["points"]:
+                        name = names.get(ch)
+                        channels[ch] = name if name else f"ch{ch}"
+                        points.append([ch, ts, val])
+                    self._queue_plot_points(channels, points)
+                return
+            for values in self._justfloat.feed(chunk, self.justfloat_n):
+                channels = {i: f"ch{i}" for i in range(len(values))}
+                points = [[i, 0, value] for i, value in enumerate(values)]
+                self._queue_plot_points(channels, points)
 
     @staticmethod
     def _hex(addr: Optional[int]) -> Optional[str]:
@@ -238,6 +277,7 @@ class SwdFeature(Feature):
                 if source not in ("swd", "uart"):
                     raise ValueError("plot_source must be swd or uart")
                 if source != self.plot_source:
+                    self._flush_plot_batch()
                     self.plot_source = source
                     self._omsu.reset()
                     self._justfloat.reset()

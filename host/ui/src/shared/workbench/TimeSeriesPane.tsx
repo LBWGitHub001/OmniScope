@@ -1,5 +1,8 @@
 import { useEffect, useRef, type MutableRefObject } from "react";
 import { Chart } from "chart.js";
+import { installChartZoom, zoomPluginOptions } from "../chartZoom";
+
+installChartZoom();
 
 type TimeSeriesPaneProps = {
   paneId: string;
@@ -83,28 +86,7 @@ export function TimeSeriesPane({
         },
         plugins: {
           legend: { display: false },
-          zoom: {
-            pan: {
-              enabled: true,
-              mode: "x" as const,
-              overScaleMode: "y" as const,
-              onPanStart: () => {
-                if (dragCursor.current) return false;
-                beginManualView();
-              },
-            },
-            zoom: {
-              wheel: { enabled: true },
-              pinch: { enabled: true },
-              mode: () => (mouseX.current < 50 ? "y" : "x"),
-              overScaleMode: "y" as const,
-              onZoomStart: () => {
-                if (dragCursor.current) return false;
-                beginManualView();
-              },
-            },
-            limits: { x: { min: 0 } },
-          },
+          zoom: zoomPluginOptions({ mouseX, beginManualView, dragCursor }),
         },
         scales: {
           x: {
