@@ -6,6 +6,7 @@ import { COLORS } from "./swdUtils";
 Chart.register(LineController, LineElement, PointElement, LinearScale, Legend);
 
 type ChartPanelProps = {
+  channels: Record<number, string>;
   plotPlotted: Record<string, boolean>;
   plotHistoryRef: MutableRefObject<Record<string, HistoryPoint[]>>;
   isPaused: boolean;
@@ -15,6 +16,7 @@ type ChartPanelProps = {
 };
 
 export function ChartPanel({
+  channels,
   plotPlotted,
   plotHistoryRef,
   isPaused,
@@ -23,6 +25,10 @@ export function ChartPanel({
   children,
 }: ChartPanelProps) {
   const chartCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const plottedRef = useRef(plotPlotted);
+  plottedRef.current = plotPlotted;
+  const visibleRef = useRef(new Set<string>());
+  visibleRef.current = new Set(Object.values(channels).filter(Boolean));
 
   useEffect(() => {
     if (!chartCanvasRef.current) return;
@@ -80,27 +86,42 @@ export function ChartPanel({
 
     let animationId = 0;
     const updateChart = () => {
-      const datasets: any[] = [];
+      const visible = visibleRef.current;
+      const plotted = plottedRef.current;
+      const wanted: { label: string; borderColor: string; data: { x: number; y: number }[] }[] = [];
       Object.keys(plotHistoryRef.current).forEach((name, index) => {
-        if (plotPlotted[name] === false) return;
+        if (!visible.has(name) || plotted[name] === false) return;
         const history = plotHistoryRef.current[name] || [];
         if (history.length === 0) return;
         const start = history[0]?.t || 0;
         const color = COLORS[(index + 4) % COLORS.length];
-        datasets.push({
-          label: `plot:${name}`,
+        wanted.push({
+          label: name,
           borderColor: color,
-          backgroundColor: "transparent",
-          borderWidth: 1.6,
-          borderDash: [2, 2],
-          pointRadius: 0,
-          fill: false,
-          tension: 0.15,
           data: history.map((point) => ({ x: point.t - start, y: point.v })),
         });
       });
 
-      chart.data.datasets = datasets;
+      // 按 label 复用 dataset，否则每帧 new 对象，图例会叠出残影。
+      const prevByLabel = new Map(chart.data.datasets.map((dataset) => [dataset.label, dataset]));
+      chart.data.datasets = wanted.map((item) => {
+        const prev = prevByLabel.get(item.label);
+        if (prev) {
+          prev.data = item.data;
+          prev.borderColor = item.borderColor;
+          return prev;
+        }
+        return {
+          label: item.label,
+          borderColor: item.borderColor,
+          backgroundColor: "transparent",
+          borderWidth: 1.6,
+          pointRadius: 0,
+          fill: false,
+          tension: 0,
+          data: item.data,
+        };
+      });
       chart.update("none");
       animationId = requestAnimationFrame(updateChart);
     };
@@ -110,7 +131,7 @@ export function ChartPanel({
       cancelAnimationFrame(animationId);
       chart.destroy();
     };
-  }, [plotPlotted, plotHistoryRef]);
+  }, [plotHistoryRef]);
 
   return (
     <section className="swd-scope-panel" aria-label="实时示波器">

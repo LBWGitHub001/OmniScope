@@ -342,6 +342,7 @@ export function SwdPage() {
         plot.points.forEach(([channel, _timestamp, value]) => {
           const name =
             swdNames[channel] ?? plot.channels?.[String(channel)] ?? `ch${channel}`;
+          if (swdNames[channel]) delete plotHistoryRef.current[`ch${channel}`];
           if (!Number.isFinite(value)) return;
           if (!plotHistoryRef.current[name]) plotHistoryRef.current[name] = [];
           const history = plotHistoryRef.current[name];
@@ -485,6 +486,13 @@ export function SwdPage() {
   snap?.omniscope?.plot_channels?.forEach((channel) => {
     if (channel.name) displayNames[channel.index] = channel.name;
   });
+  const allowedNames = Object.values(displayNames).filter(Boolean);
+  if (allowedNames.length > 0) {
+    const allowed = new Set(allowedNames);
+    Object.keys(plotHistoryRef.current).forEach((name) => {
+      if (!allowed.has(name)) delete plotHistoryRef.current[name];
+    });
+  }
 
   return (
     <div className="feature-page swd-page">
@@ -525,6 +533,7 @@ export function SwdPage() {
           onRefreshPorts={fetchSerialPorts}
         />
         <ChartPanel
+          channels={displayNames}
           plotPlotted={plotPlotted}
           plotHistoryRef={plotHistoryRef}
           isPaused={isPaused}
