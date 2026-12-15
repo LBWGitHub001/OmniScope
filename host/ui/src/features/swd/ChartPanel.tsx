@@ -1,17 +1,12 @@
 import { useEffect, useRef, type MutableRefObject, type ReactNode } from "react";
 import { Chart, LineController, LineElement, PointElement, LinearScale, Legend } from "chart.js";
-import type { FormulaItem, HistoryPoint, SymbolRow } from "./types";
+import type { HistoryPoint } from "./types";
 import { COLORS } from "./swdUtils";
 
 Chart.register(LineController, LineElement, PointElement, LinearScale, Legend);
 
 type ChartPanelProps = {
-  symbols?: SymbolRow[];
-  plotted: Record<string, boolean>;
-  formulas: FormulaItem[];
-  plotChNames: Record<number, string>;
   plotPlotted: Record<string, boolean>;
-  historyRef: MutableRefObject<Record<string, HistoryPoint[]>>;
   plotHistoryRef: MutableRefObject<Record<string, HistoryPoint[]>>;
   isPaused: boolean;
   onTogglePaused: () => void;
@@ -20,12 +15,7 @@ type ChartPanelProps = {
 };
 
 export function ChartPanel({
-  symbols,
-  plotted,
-  formulas,
-  plotChNames,
   plotPlotted,
-  historyRef,
   plotHistoryRef,
   isPaused,
   onTogglePaused,
@@ -90,48 +80,7 @@ export function ChartPanel({
 
     let animationId = 0;
     const updateChart = () => {
-      const datasets: any[] = (symbols || [])
-        .filter((symbol) => plotted[symbol.name] !== false)
-        .map((symbol, index) => {
-          const history = historyRef.current[symbol.name] || [];
-          const start = history[0]?.t || 0;
-          const color = COLORS[index % COLORS.length];
-          return {
-            label: symbol.name,
-            borderColor: color,
-            backgroundColor: `${color}18`,
-            borderWidth: 2,
-            pointRadius: 0,
-            fill: true,
-            tension: 0.25,
-            data: history.map((point) => ({ x: point.t - start, y: point.v })),
-          };
-        });
-
-      formulas
-        .filter((formula) => formula.enabled && formula.fn && formula.source)
-        .forEach((formula) => {
-          const history = historyRef.current[formula.source] || [];
-          const start = history[0]?.t || 0;
-          const points = history
-            .map((point) => {
-              const y = formula.fn!(point.v);
-              return Number.isFinite(y) ? { x: point.t - start, y } : null;
-            })
-            .filter(Boolean);
-          datasets.push({
-            label: `f(x): ${formula.expr} [x=${formula.source}]`,
-            borderColor: formula.color,
-            backgroundColor: "transparent",
-            borderWidth: 1.8,
-            borderDash: [6, 4],
-            pointRadius: 0,
-            fill: false,
-            tension: 0.2,
-            data: points as any,
-          });
-        });
-
+      const datasets: any[] = [];
       Object.keys(plotHistoryRef.current).forEach((name, index) => {
         if (plotPlotted[name] === false) return;
         const history = plotHistoryRef.current[name] || [];
@@ -161,7 +110,7 @@ export function ChartPanel({
       cancelAnimationFrame(animationId);
       chart.destroy();
     };
-  }, [symbols, plotted, formulas, plotPlotted, historyRef, plotHistoryRef]);
+  }, [plotPlotted, plotHistoryRef]);
 
   return (
     <section className="swd-scope-panel" aria-label="实时示波器">

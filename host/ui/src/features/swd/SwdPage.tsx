@@ -131,7 +131,6 @@ export function SwdPage() {
   const [hzInput, setHzInput] = useState(20);
   const [hostInput, setHostInput] = useState("127.0.0.1");
   const [portInput, setPortInput] = useState("");
-  const [plotted, setPlotted] = useState<Record<string, boolean>>({});
   const [fieldMode, setFieldMode] = useState<Record<string, FieldMode>>({});
   const historyRef = useRef<Record<string, HistoryPoint[]>>({});
   const [sparklines, setSparklines] = useState<Record<string, number[]>>({});
@@ -155,11 +154,6 @@ export function SwdPage() {
         setPlotChNames(names);
         setPlotPlotted((prev) => ({ ...toggles, ...prev }));
       }
-      const initialPlotted: Record<string, boolean> = {};
-      st.symbols?.forEach((symbol) => {
-        initialPlotted[symbol.name] = true;
-      });
-      setPlotted(initialPlotted);
     });
 
     getJson<{ entries?: WatchEntry[]; values?: Record<string, { value: number; t: number }> }>(
@@ -307,7 +301,6 @@ export function SwdPage() {
   const addSymbol = async (name: string) => {
     const res = await postJson<SwdSnapshot>(`${base}/symbols/add`, { name });
     setSnap(res);
-    setPlotted((prev) => ({ ...prev, [name]: true }));
   };
 
   const removeSymbol = async (name: string) => {
@@ -364,12 +357,7 @@ export function SwdPage() {
           onTogglePaused={() => setIsPaused((value) => !value)}
         />
         <ChartPanel
-          symbols={snap?.symbols}
-          plotted={plotted}
-          formulas={[]}
-          plotChNames={plotChNames}
           plotPlotted={plotPlotted}
-          historyRef={historyRef}
           plotHistoryRef={plotHistoryRef}
           isPaused={isPaused}
           onTogglePaused={() => setIsPaused((value) => !value)}
@@ -392,7 +380,6 @@ export function SwdPage() {
           arrayExpanded={arrayExpanded}
           historyRef={historyRef}
           sparklines={sparklines}
-          plotted={plotted}
           fieldMode={fieldMode}
           paramDraft={paramDraft}
           paramStatus={paramStatus}
@@ -404,7 +391,6 @@ export function SwdPage() {
           onAddSymbol={addSymbol}
           onRemoveSymbol={removeSymbol}
           onToggleArray={(name, expanded) => setArrayExpanded((prev) => ({ ...prev, [name]: expanded }))}
-          onTogglePlot={(name, enabled) => setPlotted((prev) => ({ ...prev, [name]: enabled }))}
           onModeChange={(name, mode) => setFieldMode((prev) => ({ ...prev, [name]: mode }))}
           onStartEdit={(name, value) => {
             setEditingSymbol(name);

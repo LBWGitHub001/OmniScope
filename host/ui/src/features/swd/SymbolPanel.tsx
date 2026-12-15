@@ -112,7 +112,6 @@ type SymbolPanelProps = {
   arrayExpanded: Record<string, boolean>;
   historyRef: MutableRefObject<Record<string, HistoryPoint[]>>;
   sparklines: Record<string, number[]>;
-  plotted: Record<string, boolean>;
   fieldMode: Record<string, FieldMode>;
   paramDraft: Record<string, number>;
   paramStatus: Record<string, WriteStatus>;
@@ -124,7 +123,6 @@ type SymbolPanelProps = {
   onAddSymbol: (name: string) => void;
   onRemoveSymbol: (name: string) => void;
   onToggleArray: (name: string, expanded: boolean) => void;
-  onTogglePlot: (name: string, plotted: boolean) => void;
   onModeChange: (name: string, mode: FieldMode) => void;
   onStartEdit: (name: string, value: string) => void;
   onEditValueChange: (value: string) => void;
@@ -152,7 +150,6 @@ export function SymbolPanel({
   arrayExpanded,
   historyRef,
   sparklines,
-  plotted,
   fieldMode,
   paramDraft,
   paramStatus,
@@ -164,7 +161,6 @@ export function SymbolPanel({
   onAddSymbol,
   onRemoveSymbol,
   onToggleArray,
-  onTogglePlot,
   onModeChange,
   onStartEdit,
   onEditValueChange,
@@ -356,19 +352,9 @@ export function SymbolPanel({
           else if (mode === "hex" && row.words?.length) valueDisplay = `0x${row.words[0]}`;
           else if (typeof row.u32 === "number") valueDisplay = String(row.u32);
           return (
-            <div
-              key={row.name}
-              className="swd-symbol-card"
-              style={{ borderColor: plotted[row.name] !== false ? `${color}55` : "var(--border)" }}
-            >
+            <div key={row.name} className="swd-symbol-card">
               <div className="swd-card-heading">
                 <div className="swd-symbol-heading">
-                  <input
-                    type="checkbox"
-                    checked={plotted[row.name] !== false}
-                    onChange={(e) => onTogglePlot(row.name, e.target.checked)}
-                    title="在示波器绘制"
-                  />
                   <span className="mono swd-symbol-name" style={{ color }}>{row.name}</span>
                 </div>
                 <button
