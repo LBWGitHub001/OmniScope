@@ -138,9 +138,25 @@ def resolve_symbol(elf: Path, symbol: str) -> Tuple[int, int]:
 _NM_SIZED = re.compile(r"^([0-9a-fA-F]+)\s+([0-9a-fA-F]+)\s+([A-Za-z])\s+(\S+)$")
 _NM_PLAIN = re.compile(r"^([0-9a-fA-F]+)\s+([A-Za-z])\s+(\S+)$")
 _DATA_TYPES = set("BbDdGgSsVvRr")
+_APP_PATH_MARKERS = ("/application/", "/bsp/", "/components/")
 
 
-def list_data_symbols(elf: Path, query: str = "", limit: int = 80) -> List[dict]:
+def _is_app_source(loc: str) -> bool:
+    """编译单元是否落在业务目录（不要 Drivers/HAL）。"""
+    path = loc.split(":", 1)[0].replace("\\", "/")
+    if not path:
+        return False
+    padded = path if path.startswith("/") else "/" + path
+    return any(marker in padded for marker in _APP_PATH_MARKERS)
+
+
+def list_data_symbols(elf: Path, query: str = "", limit: int = 0) -> List[dict]:
+    """列出业务全局量（application/bsp/components 的 .data/.bss）。
+
+    @param elf: 固件 ELF。
+    @param query: 名字子串过滤，空则全量。
+    @param limit: >0 时截断；0 表示不截断。
+    """
     nm = find_nm()
     proc = subprocess.run([nm, "-l", "-S", str(elf)], capture_output=True, text=True, check=False)
     if proc.returncode != 0:
@@ -162,11 +178,11 @@ def list_data_symbols(elf: Path, query: str = "", limit: int = 80) -> List[dict]
             continue
         if typ not in _DATA_TYPES:
             continue
-        if needle and needle not in name.lower():
+        if not _is_app_source(loc):
             continue
-        source = ""
-        if loc:
-            source = Path(loc.split(":")[0]).name
+        if needle and needle not in name.lower() and needle not in loc.lower():
+            continue
+        source = Path(loc.split(":")[0]).name if loc else ""
         size = int(size_s, 16) or DEFAULT_BYTES
         rows.append({
             "name": name,
@@ -175,7 +191,9 @@ def list_data_symbols(elf: Path, query: str = "", limit: int = 80) -> List[dict]
             "file": source,
         })
     rows.sort(key=lambda r: (not r["name"].lower().startswith(needle), r["name"].lower()))
-    return rows[:limit]
+    if limit > 0:
+        return rows[:limit]
+    return rows
 
 
 def find_latest_elf(project: Path) -> Path:

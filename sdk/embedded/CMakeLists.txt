@@ -1,4 +1,4 @@
-# OmniScope Embedded SDK — STM32 / FreeRTOS / 裸机纯 C99 SWD 邮箱与高速迹缓冲
+# OmniScope Embedded SDK — STM32 / FreeRTOS / 裸机纯 C99 plot / watch / trace
 #
 # 用户工程链接 OmniScope::Embedded 即选择嵌入式版本。
 

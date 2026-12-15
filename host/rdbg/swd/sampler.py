@@ -17,7 +17,6 @@ from .client import (
     tcp_open,
 )
 from .proto import (
-    KIND_PARAM,
     PLOT_CHANNEL_SIZE,
     PLOT_HEADER_SIZE,
     PLOT_MAX_CHANNELS,
@@ -35,12 +34,11 @@ from .proto import (
 
 SYM_PLOT = "g_omniscope_plot"
 SYM_WATCH = "g_omniscope_watch"
-SYM_MAILBOX = "g_omniscope_mailbox"
 
 MAX_ARRAY_BYTES = 256 * 1024
 PLOT_MAX_BATCH = 256
-TABLE_RELOAD_S = 2.0
-PARAM_PERIOD_S = 1.0
+TABLE_HEADER_PERIOD_S = 10.0
+WATCH_RESERVE_BPS = 2048
 
 
 class Sampler:
@@ -52,7 +50,6 @@ class Sampler:
         self.meter = meter
         self.plot_addr: Optional[int] = None
         self.watch_addr: Optional[int] = None
-        self.mailbox_addr: Optional[int] = None
         self.plot_ok = False
         self.watch_ok = False
         self.plot_channels: List[dict] = []
@@ -63,7 +60,6 @@ class Sampler:
         self.watch_values: Dict[str, dict] = {}
         self.array_versions: Dict[str, int] = {}
         self.array_fetch: Optional[dict] = None
-        self._param_due = 0.0
         self._table_due = 0.0
         self._state_due = 0.0
 
@@ -130,12 +126,13 @@ class Sampler:
 
                             now = time.monotonic()
                             try:
-                                self._tick_params(now)
-                                self._tick_monitors()
+                                self._tick_watch()
                                 if owner.symbols:
                                     for name in owner.symbols:
                                         if name not in resolved:
                                             continue
+                                        if not self.meter.budget_ok(4, WATCH_RESERVE_BPS):
+                                            break
                                         addr, size = resolved[name]
                                         try:
                                             sample = self.link.watch(addr, size, name)
@@ -175,8 +172,8 @@ class Sampler:
             stop_event.wait(0.5)
 
     def _resolve_well_known(self, elf: Path) -> None:
-        addrs = {"plot": None, "watch": None, "mailbox": None}
-        for key, sym in (("plot", SYM_PLOT), ("watch", SYM_WATCH), ("mailbox", SYM_MAILBOX)):
+        addrs = {"plot": None, "watch": None}
+        for key, sym in (("plot", SYM_PLOT), ("watch", SYM_WATCH)):
             try:
                 addr, _size = resolve_symbol(elf, sym)
                 addrs[key] = addr
@@ -185,7 +182,6 @@ class Sampler:
         with self.owner._swd_lock:
             self.plot_addr = addrs["plot"]
             self.watch_addr = addrs["watch"]
-            self.mailbox_addr = addrs["mailbox"]
             self.plot_ok = False
             self.watch_ok = False
             self.plot_channels = []
@@ -220,43 +216,46 @@ class Sampler:
         if self.watch_addr is not None and (
             not self.watch_ok or time.monotonic() >= self._table_due
         ):
-            try:
-                raw = self.link.read(
-                    self.watch_addr,
-                    WATCH_HEADER_SIZE + WATCH_ENTRY_SIZE * WATCH_MAX_ENTRIES,
-                )
-                table = parse_watch_table(raw)
-            except RuntimeError:
-                table = {"valid": False}
-            if table.get("valid"):
-                first = not self.watch_ok
-                with self.owner._swd_lock:
-                    self.watch_ok = True
-                    self.watch_table = table
-                    self._table_due = time.monotonic() + TABLE_RELOAD_S
-                self.owner.publish({"type": "watch_table", "entries": table["entries"]})
-                if first:
-                    self.owner.publish({"type": "state", **self.owner.snapshot()})
+            self._reload_watch_table()
 
-    def _tick_params(self, now: float) -> None:
-        """优先级 1：参数项 1 Hz。"""
-        if not self.watch_ok or now < self._param_due:
+    def _reload_watch_table(self) -> None:
+        """首次读整表；之后只读 16B 头，count 变了才整表重载。"""
+        try:
+            if self.watch_ok and self.watch_table:
+                hdr = self.link.read(self.watch_addr, WATCH_HEADER_SIZE)
+                magic, _ver, count, _cap = struct.unpack_from("<4I", hdr)
+                if magic != self.watch_table.get("magic"):
+                    self.watch_ok = False
+                    return
+                if count == self.watch_table.get("count"):
+                    self._table_due = time.monotonic() + TABLE_HEADER_PERIOD_S
+                    return
+            raw = self.link.read(
+                self.watch_addr,
+                WATCH_HEADER_SIZE + WATCH_ENTRY_SIZE * WATCH_MAX_ENTRIES,
+            )
+            table = parse_watch_table(raw)
+        except RuntimeError:
             return
-        self._param_due = now + PARAM_PERIOD_S
-        table = self.watch_table or {}
-        for entry in table.get("entries", []):
-            if entry["kind"] != KIND_PARAM or entry["is_array"]:
-                continue
-            self._read_watch_scalar(entry)
+        if not table.get("valid"):
+            return
+        first = not self.watch_ok
+        with self.owner._swd_lock:
+            self.watch_ok = True
+            self.watch_table = table
+            self._table_due = time.monotonic() + TABLE_HEADER_PERIOD_S
+        self.owner.publish({"type": "watch_table", "entries": table["entries"]})
+        if first:
+            self.owner.publish({"type": "state", **self.owner.snapshot()})
 
-    def _tick_monitors(self) -> None:
-        """优先级 2：监视标量每拍；数组只探 version。"""
+    def _tick_watch(self) -> None:
+        """Watch 轮询：占用不超过 WATCH_RESERVE_BPS，剩余给 plot。"""
         if not self.watch_ok:
             return
         table = self.watch_table or {}
         for entry in table.get("entries", []):
-            if entry["kind"] == KIND_PARAM:
-                continue
+            if not self.meter.budget_ok(entry["elem_size"] or 4, WATCH_RESERVE_BPS):
+                return
             if entry["is_array"]:
                 try:
                     ver_addr = (
@@ -300,7 +299,7 @@ class Sampler:
         self.owner.publish(row)
 
     def _tick_plot(self) -> None:
-        """优先级 3：剩余带宽抽 plot FIFO。"""
+        """Plot 吃 Watch 预留之外的剩余带宽。"""
         if not self.plot_ok or not self.meter.budget_ok(
             PLOT_HEADER_SIZE, self.owner.rate_limit_bps
         ):
@@ -359,11 +358,11 @@ class Sampler:
         })
 
     def _tick_array(self) -> None:
-        """优先级 4：每拍一块数组载荷。"""
+        """Watch 数组分块拉取，同样占用 WATCH_RESERVE_BPS。"""
         fetch = self.array_fetch
         if fetch is None:
             return
-        if not self.meter.budget_ok(BLOCK_CHUNK_BYTES, self.owner.rate_limit_bps):
+        if not self.meter.budget_ok(BLOCK_CHUNK_BYTES, WATCH_RESERVE_BPS):
             return
         entry = fetch["entry"]
         remaining = entry["nbytes"] - fetch["offset"]

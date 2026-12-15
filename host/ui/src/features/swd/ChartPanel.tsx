@@ -15,7 +15,6 @@ type ChartPanelProps = {
   plotHistoryRef: MutableRefObject<Record<string, HistoryPoint[]>>;
   isPaused: boolean;
   onTogglePaused: () => void;
-  onTogglePlotChannel: (name: string, plotted: boolean) => void;
   onClear: () => void;
   children?: ReactNode;
 };
@@ -30,7 +29,6 @@ export function ChartPanel({
   plotHistoryRef,
   isPaused,
   onTogglePaused,
-  onTogglePlotChannel,
   onClear,
   children,
 }: ChartPanelProps) {
@@ -169,27 +167,8 @@ export function ChartPanel({
     <section className="swd-scope-panel" aria-label="实时示波器">
       <div className="swd-chart-toolbar">
         <div className="swd-chart-heading">
-          <span className="swd-chart-title">实时示波器 (Oscilloscope)</span>
-          <span className="mono swd-chart-subtitle">· 滚屏波形实时渲染</span>
-          {Object.values(plotChNames).length > 0 && (
-            <span className="swd-plot-channels">
-              <span className="swd-plot-label">固件plot:</span>
-              {Object.entries(plotChNames).map(([index, name], channelIndex) => (
-                <label
-                  key={index}
-                  className="swd-plot-channel"
-                  style={{ color: COLORS[(channelIndex + 4) % COLORS.length] }}
-                >
-                  <input
-                    type="checkbox"
-                    checked={plotPlotted[name] !== false}
-                    onChange={(event) => onTogglePlotChannel(name, event.target.checked)}
-                  />
-                  {name}
-                </label>
-              ))}
-            </span>
-          )}
+          <span className="swd-chart-title">示波</span>
+          <span className="mono swd-chart-subtitle">Plot FIFO</span>
         </div>
         <div className="swd-chart-actions">
           <button type="button" className="ghost swd-chart-button" onClick={onTogglePaused}>

@@ -1,16 +1,6 @@
-"""SWD Live Memory Monitor feature — connects via OpenOCD telnet without halting MCU.
+"""SWD 调试：OpenOCD 不 halt，Plot 示波 + Watch 调参/监视。
 
-Beyond the legacy manual nm-symbol watch, this feature auto-discovers the
-OmniScope embedded structures (sdk/embedded: plot.h / watch.h / mailbox.h)
-via well-known ELF symbols and serves them under a bandwidth scheduler:
-
-    priority 1: parameter entries      -> read at 1 Hz
-    priority 2: monitor scalars (+nm)  -> read every tick (hz, default 30)
-    priority 3: plot FIFO drain        -> idle time, adaptive batch
-    priority 4: array payload fetch    -> idle time, version-gated chunks
-
-A rolling 1-second byte meter caps total SWD traffic at `rate_limit_bps`;
-low-priority work is skipped once the budget is exhausted.
+Watch 预留小配额轮询标签变量与用户勾选的全局量；剩余带宽动态排空 plot FIFO。
 """
 
 from __future__ import annotations
@@ -35,7 +25,6 @@ from ..swd.client import (
     encode_scalar,
     find_latest_elf,
     list_data_symbols,
-    mww_write,
     resolve_symbol,
 )
 from ..swd.link import SwdLink
@@ -44,7 +33,7 @@ from ..swd.sampler import MAX_ARRAY_BYTES, Sampler
 from ..swd.serial_link import SerialLink, parse_hex_payload
 from .base import Feature, json_body, send_json
 
-MAX_SYMBOLS = 8
+MAX_SYMBOLS = 64
 DEFAULT_RATE_LIMIT_BPS = 8192
 
 
@@ -93,7 +82,6 @@ class SwdFeature(Feature):
         shell.route(p + "/symbols/add", self._handle_symbols_add, methods=("POST",))
         shell.route(p + "/symbols/remove", self._handle_symbols_remove, methods=("POST",))
         shell.route(p + "/symbols/write", self._handle_symbols_write, methods=("POST",))
-        shell.route(p + "/mailbox/write", self._handle_mailbox_write, methods=("POST",))
         shell.route(p + "/watch/table", self._handle_watch_table)
         shell.route(p + "/watch/array", self._handle_watch_array)
         shell.route(p + "/watch/write", self._handle_watch_write, methods=("POST",))
@@ -170,7 +158,6 @@ class SwdFeature(Feature):
                 "omniscope": {
                     "plot_addr": self._hex(self.sampler.plot_addr),
                     "watch_addr": self._hex(self.sampler.watch_addr),
-                    "mailbox_addr": self._hex(self.sampler.mailbox_addr),
                     "plot_ok": self.sampler.plot_ok,
                     "watch_ok": self.sampler.watch_ok,
                     "plot_channels": list(self.sampler.plot_channels),
@@ -420,37 +407,6 @@ class SwdFeature(Feature):
             return
 
         send_json(handler, {"ok": True, "name": name, "addr": f"0x{addr:08X}", "val_int": f"0x{val_int:08X}"})
-
-    def _handle_mailbox_write(self, handler):
-        body = json_body(handler)
-        mb_addr_in = body.get("mailbox_addr")
-        slot = int(body.get("slot", 0))
-        value = float(body.get("value", 0.0))
-        if mb_addr_in is None:
-            send_json(handler, {"ok": False, "error": "mailbox_addr is required"}, code=400)
-            return
-        if not (0 <= slot < 16):
-            send_json(handler, {"ok": False, "error": "slot must be in [0, 15]"}, code=400)
-            return
-
-        if not self.link.connected():
-            send_json(handler, {"ok": False, "error": "OpenOCD SWD 未连接"}, code=503)
-            return
-
-        try:
-            base_addr = int(str(mb_addr_in), 16) if str(mb_addr_in).startswith("0x") else int(mb_addr_in)
-            # params[slot] is located at base_addr + 16 + slot * 4
-            slot_addr = base_addr + 16 + slot * 4
-            with self.link.exclusive() as client:
-                mww_write(client, slot_addr, value, "f32")
-                # mark status dirty (OMNISCOPE_STATUS_HOST_DIRTY = 0x01)
-                mww_write(client, base_addr + 12, 1, "u32")
-            self.meter.add(8)
-        except Exception as e:
-            send_json(handler, {"ok": False, "error": str(e)}, code=500)
-            return
-
-        send_json(handler, {"ok": True, "slot": slot, "value": value})
 
     # ------------------------------------------------------------------
     # Watch table / parameter handlers

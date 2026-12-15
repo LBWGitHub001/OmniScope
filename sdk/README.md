@@ -20,7 +20,7 @@ sdk/
 │       ├── remote_logger.hpp              # 兼容性头文件别名
 │       ├── marker.hpp                     # ROS 2 兼容 3D Marker 定义 + Fluent Static Builders
 │       ├── mcu/
-│       │   └── mailbox.h                  # 单片机 SWD 纯 C99 内存邮箱与热整定快照
+│       │   └── mailbox.h                  # 单片机 SWD 纯 C99 迹缓冲与 SeqLock
 │       ├── rmbag/                         # 满帧率视觉姿态数据集录放库公共头文件
 │       │   ├── proto.hpp                  # RMB1 数据格式协议 (纳秒对齐、四元数、欧拉角)
 │       │   ├── meta.hpp                   # 录制元信息与统计采集
@@ -155,33 +155,20 @@ omniscope::plot(msg);
 
 ## 4. 单片机嵌入式调用 (`OmniScope::MCU`)
 
-在 STM32 / FreeRTOS 纯 C 工程中，直接引入头文件并链接 `OmniScope::MCU`（或直接将 `mailbox.h` 与 `mailbox.c` 加入工程源文件列表）：
+在 STM32 / FreeRTOS 纯 C 工程中，直接引入头文件并链接 `OmniScope::Embedded`（或把 `instances.c` / `mailbox.c` 加入源列表）：
 
 ```c
-#include "omniscope/mcu/mailbox.h"
+#include "omniscope/mcu/instances.h"
 
-omniscope_mailbox_t g_tuning_mailbox;
-omniscope_trace_buffer_t g_trace_buffer;
+volatile float pid_kp = 1.0f;
 
 void main(void) {
-    omniscope_mailbox_init(&g_tuning_mailbox);
-    omniscope_trace_init(&g_trace_buffer);
-
+    omniscope_embedded_init();
+    omniscope_watch_register_param(&g_omniscope_watch, "pid.kp", &pid_kp,
+                                   OMNISCOPE_TYPE_F32, 0.0f, 10.0f, 0.1f);
     while (1) {
-        // 主循环中检查上位机是否有新参数下发 (SWD 在线调参，零 CPU 暂停)
-        if (omniscope_mailbox_has_update(&g_tuning_mailbox)) {
-            pid_kp = omniscope_mailbox_get_param(&g_tuning_mailbox, 0, 1.0f);
-            pid_ki = omniscope_mailbox_get_param(&g_tuning_mailbox, 1, 0.0f);
-            pid_kd = omniscope_mailbox_get_param(&g_tuning_mailbox, 2, 0.1f);
-            omniscope_mailbox_acknowledge(&g_tuning_mailbox);
-        }
+        OMNISCOPE_PLOT(&g_omniscope_plot, "pid.kp", pid_kp);
     }
-}
-
-// 在高频控制中断（1kHz ~ 10kHz）中记录微秒级采样
-void Control_ISR(void) {
-    float channels[OMNISCOPE_TRACE_CHANNELS] = {target_val, current_val, pid_out, current_iq};
-    omniscope_trace_record(&g_trace_buffer, get_micros(), channels);
 }
 ```
 

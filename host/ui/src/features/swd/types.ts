@@ -34,7 +34,6 @@ export type SwdSnapshot = {
   omniscope?: {
     plot_addr?: string | null;
     watch_addr?: string | null;
-    mailbox_addr?: string | null;
     plot_ok?: boolean;
     watch_ok?: boolean;
     plot_channels?: { index: number; name: string; active: boolean }[];

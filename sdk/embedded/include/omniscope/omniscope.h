@@ -1,7 +1,3 @@
-//
-// Created by lbw on 2026/11/14.
-//
-
 #ifndef RADAR_OMNISCOPE_H
 #define RADAR_OMNISCOPE_H
 

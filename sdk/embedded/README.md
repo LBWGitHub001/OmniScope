@@ -11,12 +11,11 @@
 - [1. 核心组件](#1-核心组件)
 - [2. 核心功能](#2-核心功能)
 - [3. API 参考](#3-api-参考)
-  - [3.1 mailbox 调参邮箱](#31-mailbox-调参邮箱)
-  - [3.2 trace 高速迹缓冲](#32-trace-高速迹缓冲)
-  - [3.3 seqlock 原子快照](#33-seqlock-原子快照)
-  - [3.4 plot 命名通道推送（header-only）](#34-plot-命名通道推送header-only)
-  - [3.5 watch 监视与参数表（header-only）](#35-watch-监视与参数表header-only)
-  - [3.6 共享全局实例](#36-共享全局实例)
+  - [3.1 trace 高速迹缓冲](#31-trace-高速迹缓冲)
+  - [3.2 seqlock 原子快照](#32-seqlock-原子快照)
+  - [3.3 plot 命名通道推送（header-only）](#33-plot-命名通道推送header-only)
+  - [3.4 watch 监视与参数表（header-only）](#34-watch-监视与参数表header-only)
+  - [3.5 共享全局实例](#35-共享全局实例)
 - [4. 综合示例（一段代码覆盖全部 API）](#4-综合示例一段代码覆盖全部-api)
 - [5. 与上位机配合](#5-与上位机配合)
 - [6. 构建集成](#6-构建集成)
@@ -28,7 +27,6 @@
 ```mermaid
 flowchart LR
     subgraph MCU["固件 SRAM"]
-        MB["g_omniscope_mailbox"]
         PL["g_omniscope_plot"]
         WT["g_omniscope_watch"]
         TR["g_omniscope_trace"]
@@ -40,107 +38,31 @@ flowchart LR
 
 | 组件 | 头文件 | 实现 | 作用 |
 |---|---|---|---|
-| 调参邮箱 | `omniscope/mcu/mailbox.h` | `src/mailbox.c` | 16 槽浮点参数 + 状态握手（旧路径调参） |
-| 高速迹缓冲 | `omniscope/mcu/mailbox.h` | `src/mailbox.c` | 4 通道 × 256 点环形采样 + 触发标记 |
+| 高速迹缓冲 | `omniscope/mcu/mailbox.h` | `src/mailbox.c` | 4 通道 × 256 点环形采样 + 触发标记（不上前端） |
 | 原子快照 | `omniscope/mcu/mailbox.h` | `src/mailbox.c` | SeqLock 多变量一致性快照 |
 | 命名通道推送 | `omniscope/mcu/plot.h` | header-only | 16 命名通道 × 512 点 FIFO，调用即"发送" |
 | 监视与参数表 | `omniscope/mcu/watch.h` | header-only | 32 项统一表：只读监视 + 大数组 + 滑杆参数 |
-| 共享全局实例 | `omniscope/mcu/instances.h` | `src/instances.c`（weak） | 预定义 `g_omniscope_*` 四实例 + 一键初始化 |
+| 共享全局实例 | `omniscope/mcu/instances.h` | `src/instances.c`（weak） | 预定义 `g_omniscope_plot / watch / trace` + 一键初始化 |
 
 所有结构体均带 `magic` + `version` 头，内存布局用 `_Static_assert` 锁死，上位机 Python 解码器按相同偏移解析。
 
-**共享实例**：`src/instances.c` 以 weak 符号预定义 `g_omniscope_mailbox / g_omniscope_trace / g_omniscope_plot / g_omniscope_watch`（合计约 15.6KB SRAM）。应用只需 `#include <omniscope/mcu/instances.h>` 并调用 `omniscope_embedded_init()`，无需自行定义变量；完全不引用时该目标文件不被静态链接拉入（零 SRAM 开销）；需自定义放置（如 CCMRAM）可在应用侧定义同名强符号覆盖。符号名为上位机自动发现约定，**不要重命名**。
+**共享实例**：`src/instances.c` 以 weak 符号预定义 `g_omniscope_trace / g_omniscope_plot / g_omniscope_watch`。应用只需 `#include <omniscope/mcu/instances.h>` 并调用 `omniscope_embedded_init()`，无需自行定义变量；完全不引用时该目标文件不被静态链接拉入（零 SRAM 开销）；需自定义放置（如 CCMRAM）可在应用侧定义同名强符号覆盖。符号名为上位机自动发现约定，**不要重命名**。
 
 ## 2. 核心功能
 
 1. **零停机调试**：上位机经 OpenOCD telnet（`mdw`/`mwv`/`mww`）直接访问 SRAM，CPU 全程运行，ISR 不打断。
-2. **ELF 符号自动发现**：固件按约定命名全局变量 `g_omniscope_plot` / `g_omniscope_watch` / `g_omniscope_mailbox`，上位机从 ELF 符号表取地址，无需手填。
-3. **在线调参（两条路径）**：
-   - 新路径 `watch` 参数项：上位机渲染滑杆，`mww` 直写变量并钳制到 `[min, max]`，固件零干预；
-   - 旧路径 `mailbox`：上位机改写槽位并置 `HOST_DIRTY`，固件轮询取出后 `acknowledge` 应答。
+2. **ELF 符号自动发现**：固件按约定命名全局变量 `g_omniscope_plot` / `g_omniscope_watch`，上位机从 ELF 符号表取地址，无需手填。业务全局量目录来自 `nm -l` 的 `application/` `bsp/` `components/`。
+3. **在线调参**：`watch` PARAM 项上位机滑杆按宽度 `mwb`/`mwh`/`mww` 直写变量，固件零干预。
 4. **波形推送**：`OMNISCOPE_PLOT` 一行写入命名通道 FIFO；上位机按单调序号排空并回写 `read_seq`，固件据此统计 `dropped`（被覆盖的未读点数）。
-5. **变量监视**：只读标量上位机默认 30Hz 轮询；大数组（雷达回波矩阵等）采用版本号门控——每轮只读 4B 版本号，变化才分块拉取 payload 并渲染热图。
-6. **瞬态抓取**：1kHz+ ISR 中向 trace 环写 4 通道采样，`omniscope_trace_trigger` 打触发标记，上位机抓取触发点前后波形。
-7. **带宽调度**：上位机滚动 1s 字节计量，总额度默认 8 KB/s（门户可调），硬优先级 `参数回读(1Hz) > 监视标量(30Hz) > plot 排空(空闲) > 数组 payload(空闲)`。
+5. **变量监视**：Watch 轮询集（打标项 + 用户勾选）占用预留配额；大数组版本号变化才分块拉 payload。
+6. **瞬态抓取**：1kHz+ ISR 中向 trace 环写 4 通道采样，`omniscope_trace_trigger` 打触发标记。Host 前端不展示 trace。
+7. **带宽调度**：Watch 预留约 2 KB/s，剩余动态给 plot 排空。总额度默认 8 KB/s。
 
 ## 3. API 参考
 
 约定：纯 C99；`plot.h` / `watch.h` 全部 API 为 `static inline`；返回值 `int` 的注册函数返回索引（≥0）或 -1（表满/参数非法）。
 
-### 3.1 mailbox 调参邮箱
-
-```c
-#include <omniscope/mcu/mailbox.h>
-```
-
-**结构体**（驻留 SRAM，上位机按符号 `g_omniscope_mailbox` 发现）：
-
-```c
-typedef struct {
-    uint32_t magic;        /* "OMSC" 0x4F4D5343 */
-    uint32_t version;      /* 1 */
-    volatile uint32_t seq;        /* 每次更新自增 */
-    volatile uint32_t status;     /* OMNISCOPE_STATUS_* */
-    volatile float params[16];    /* 参数槽位 */
-    uint32_t reserved[4];
-} omniscope_mailbox_t;
-```
-
-**状态宏**：`OMNISCOPE_STATUS_IDLE`(0)、`OMNISCOPE_STATUS_HOST_DIRTY`(1，上位机已改写)、`OMNISCOPE_STATUS_MCU_APPLIED`(2，固件已应用)、`OMNISCOPE_STATUS_SAVE_FLASH`(4，请求落盘 Flash)。
-
----
-
-#### `omniscope_mailbox_init`
-
-```c
-void omniscope_mailbox_init(omniscope_mailbox_t *mb);
-```
-
-初始化邮箱（写魔数、清零槽位）。启动时调用一次。
-
----
-
-#### `omniscope_mailbox_has_update`
-
-```c
-bool omniscope_mailbox_has_update(const omniscope_mailbox_t *mb);
-```
-
-**Returns** — 上位机是否经 SWD 改写了参数（`HOST_DIRTY` 置位）。
-
----
-
-#### `omniscope_mailbox_get_param` / `set_param`
-
-```c
-float omniscope_mailbox_get_param(const omniscope_mailbox_t *mb,
-                                  uint32_t index, float default_val);
-void omniscope_mailbox_set_param(omniscope_mailbox_t *mb,
-                                 uint32_t index, float value);
-```
-
-读 / 写槽位 `index`（0~15）。`get_param` 在索引越界时返回 `default_val`。`set_param` 用于固件侧写入初值供上位机回显。
-
----
-
-#### `omniscope_mailbox_acknowledge`
-
-```c
-void omniscope_mailbox_acknowledge(omniscope_mailbox_t *mb);
-```
-
-应答：清 `HOST_DIRTY`、置 `MCU_APPLIED`，通知上位机参数已生效。
-
-**Example**
-
-```c
-if (omniscope_mailbox_has_update(&g_omniscope_mailbox)) {
-    pid_kp = omniscope_mailbox_get_param(&g_omniscope_mailbox, 0, pid_kp);
-    omniscope_mailbox_acknowledge(&g_omniscope_mailbox);
-}
-```
-
-### 3.2 trace 高速迹缓冲
+### 3.1 trace 高速迹缓冲
 
 ```c
 #define OMNISCOPE_TRACE_CHANNELS    4U
@@ -169,7 +91,7 @@ void omniscope_trace_trigger(omniscope_trace_buffer_t *buf);
 - `record`：环形写入一组 4 通道采样，可在 1kHz ~ 10kHz ISR 中调用（纯 SRAM 操作，不占 SWD 带宽）。
 - `trigger`：标记触发事件，上位机抓取触发点前后波形做瞬态分析。
 
-### 3.3 seqlock 原子快照
+### 3.2 seqlock 原子快照
 
 保护"多个变量需一致读取"的场景（如上位机读一组相关标量时固件恰好写到一半）。
 
@@ -183,7 +105,7 @@ bool     omniscope_seqlock_read_retry(const omniscope_seqlock_t *lock, uint32_t 
 
 **读侧模式**：`start = read_begin()` → 读变量组 → `read_retry(lock, start)` 为 `true`（起始序号为奇、或序号已变）则重读。
 
-### 3.4 plot 命名通道推送（header-only）
+### 3.3 plot 命名通道推送（header-only）
 
 ```c
 /* 可选: include 前覆盖时间戳源, 默认 0 (上位机退化为接收时刻) */
@@ -253,7 +175,7 @@ OMNISCOPE_PLOT(&g_omniscope_plot, "gimbal.yaw", yaw_deg);
 OMNISCOPE_PLOT(&g_omniscope_plot, "gimbal.pitch", pitch_deg);
 ```
 
-### 3.5 watch 监视与参数表（header-only）
+### 3.4 watch 监视与参数表（header-only）
 
 ```c
 #include <omniscope/mcu/watch.h>
@@ -352,16 +274,15 @@ static inline uint8_t omniscope_type_size(uint8_t elem_type);
 
 **Returns** — 类型字节数（1/2/4），非法类型返回 0。
 
-### 3.6 共享全局实例
+### 3.5 共享全局实例
 
 ```c
 #include <omniscope/mcu/instances.h>   /* 内含 mailbox.h / plot.h / watch.h */
 ```
 
-SDK 在 `src/instances.c` 中以 weak 符号预定义四个实例，应用层零定义直接使用：
+SDK 在 `src/instances.c` 中以 weak 符号预定义三个实例，应用层零定义直接使用：
 
 ```c
-extern omniscope_mailbox_t      g_omniscope_mailbox;
 extern omniscope_trace_buffer_t g_omniscope_trace;
 extern omniscope_plot_t         g_omniscope_plot;
 extern omniscope_watch_table_t  g_omniscope_watch;
@@ -375,7 +296,7 @@ extern omniscope_watch_table_t  g_omniscope_watch;
 static inline void omniscope_embedded_init(void);
 ```
 
-一键初始化全部四个共享实例（mailbox / trace / plot / watch）。启动时、任何任务使用前调用一次。seqlock 与 watch 表项注册仍需按业务自行调用。
+一键初始化 plot / watch / trace。启动时、任何任务使用前调用一次。seqlock 与 watch 表项注册仍需按业务自行调用。
 
 **链接与覆盖语义**：
 
@@ -395,8 +316,8 @@ static inline void omniscope_embedded_init(void);
 #define OMNISCOPE_PLOT_TIMESTAMP_US() (HAL_GetTick() * 1000U)
 
 /* instances.h 内含 mailbox/plot/watch 头文件, 并以 weak 符号预定义
- * g_omniscope_mailbox / g_omniscope_trace / g_omniscope_plot / g_omniscope_watch
- * 四个共享实例 (约定符号名, 上位机自动发现), 应用层无需自行定义 */
+ * g_omniscope_trace / g_omniscope_plot / g_omniscope_watch
+ * (约定符号名, 上位机自动发现 plot/watch), 应用层无需自行定义 */
 #include <omniscope/mcu/instances.h>
 
 static omniscope_seqlock_t s_snapshot_lock;
@@ -415,11 +336,7 @@ static int s_echo_idx = -1;               /* echo 在 watch 表中的索引 */
 /* ============ 3. 初始化: 外设就绪后、任务启动前调用一次 ============ */
 static void OmniDemo_Init(void)
 {
-    /* 一键初始化 mailbox/trace/plot/watch 四个共享实例 */
     omniscope_embedded_init();
-
-    /* mailbox 邮箱: 槽位 0=kp 写入初值供上位机回显 */
-    omniscope_mailbox_set_param(&g_omniscope_mailbox, 0, g_pid_kp);
 
     /* seqlock */
     omniscope_seqlock_init(&s_snapshot_lock);
@@ -440,14 +357,9 @@ static void OmniDemo_Init(void)
 /* ============ 4. 任务循环: 100Hz ============ */
 static void OmniDemo_Loop(void)
 {
-    /* 4.1 mailbox 旧路径: 上位机改写槽位 -> HOST_DIRTY -> 取出 -> 应答 */
-    if (omniscope_mailbox_has_update(&g_omniscope_mailbox)) {
-        g_pid_kp = omniscope_mailbox_get_param(&g_omniscope_mailbox, 0, g_pid_kp);
-        omniscope_mailbox_acknowledge(&g_omniscope_mailbox);
-    }
-    /* 新路径: g_pid_kp 已被上位机经 watch 参数项直写, 直接使用即可 */
+    /* g_pid_kp 已被上位机经 watch PARAM 直写, 直接使用即可 */
 
-    /* 4.2 业务演算 (演示: 让 yaw 缓慢转动) */
+    /* 业务演算 (演示: 让 yaw 缓慢转动) */
     g_yaw_deg += 0.1f * g_pid_kp;
     if (g_yaw_deg > 180.0f) { g_yaw_deg = -180.0f; }
     g_uptime_s = HAL_GetTick() / 1000U;
@@ -518,7 +430,7 @@ openocd -f stm32f4discovery.cfg
 # 3. 浏览器打开 http://127.0.0.1:8080/ 进入 SWD 页, 选择工程目录定位最新 ELF
 ```
 
-上位机 `swd.py` 自动解析 ELF 符号 `g_omniscope_plot` / `g_omniscope_watch` / `g_omniscope_mailbox`，启用对应面板；带宽调度器按 `参数(1Hz) > 监视标量(30Hz) > plot 排空 > 数组 payload` 分配默认 8 KB/s 额度。
+上位机 `swd.py` 自动解析 ELF 符号 `g_omniscope_plot` / `g_omniscope_watch`。SWD 页左中右：示波设置 / 曲线 / Watch。Watch 预留约 2 KB/s，剩余给 plot 排空。
 
 **固件侧注意事项**：
 

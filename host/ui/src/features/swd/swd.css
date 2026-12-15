@@ -492,7 +492,7 @@
 }
 
 .swd-match-list {
-  max-height: 180px;
+  max-height: 280px;
   margin-top: 8px;
   overflow-y: auto;
   background: var(--surface-2);
@@ -1147,6 +1147,53 @@
   padding: 12px 4px;
   color: var(--muted);
   font-size: 11px;
+}
+
+.swd-left-settings {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 12px 14px 16px;
+  border-top: 1px solid var(--hairline);
+}
+
+.swd-left-settings input {
+  width: 100%;
+  padding: 6px 8px;
+  font-size: 12px;
+  color: var(--text);
+  background: var(--canvas);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+}
+
+.swd-watch-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 12px 14px;
+  color: var(--text-strong);
+  font-size: 13px;
+  font-weight: 700;
+  border-bottom: 1px solid var(--border);
+}
+
+.swd-watch-plus {
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  color: var(--text-strong);
+  font-size: 18px;
+  line-height: 1;
+  background: var(--canvas);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  cursor: pointer;
+}
+
+.swd-watch-plus:hover {
+  border-color: var(--accent);
+  color: var(--accent);
 }
 
 .swd-workspace > .swd-scope-panel {

@@ -1,14 +1,9 @@
 /**
  * @file mailbox.h
- * @brief OmniScope Embedded MCU Debug Mailbox & High-Speed Trace Buffer
+ * @brief OmniScope Embedded MCU 高速迹缓冲与 SeqLock。
  *
- * Designed for bare-metal and RTOS microcontrollers (STM32, ESP32, RP2040, etc.).
- * Provides zero-halt, non-intrusive memory structures for:
- * 1. Live parameter tuning via SWD/DAP memory writes
- * 2. High-speed transient trace buffering (oscilloscope trigger)
- * 3. Atomic multi-variable snapshot protection (SeqLock)
- *
- * Fully compatible with C99/C11 and C++.
+ * 调参信箱已删除。本头只保留 ISR 环缓（trace）和多变量一致快照（seqlock）。
+ * Trace 不上前端；Host 平时不读这块 SRAM。
  */
 
 #ifndef OMNISCOPE_MCU_MAILBOX_H
@@ -21,78 +16,87 @@
 extern "C" {
 #endif
 
-#define OMNISCOPE_MAILBOX_MAGIC      0x4F4D5343U /* "OMSC" in ASCII */
-#define OMNISCOPE_MAILBOX_VERSION    1U
-#define OMNISCOPE_MAX_TUNING_PARAMS  16U
 #define OMNISCOPE_TRACE_CHANNELS     4U
 #define OMNISCOPE_TRACE_BUFFER_SIZE  256U
 
-/* Mailbox Status Flags */
-#define OMNISCOPE_STATUS_IDLE        0x00000000U
-#define OMNISCOPE_STATUS_HOST_DIRTY  0x00000001U /* Host updated parameters */
-#define OMNISCOPE_STATUS_MCU_APPLIED 0x00000002U /* MCU consumed parameters */
-#define OMNISCOPE_STATUS_SAVE_FLASH  0x00000004U /* Request MCU persist to flash */
-
 /**
- * @brief Parameter Tuning Mailbox (Allocated in MCU SRAM)
- * Host SWD monitors/writes this structure to dynamically tune controller gains (e.g. PID).
+ * @brief 高速迹采样点（ISR 可写）。
  */
 typedef struct {
-    uint32_t magic;                              /* Magic validation (OMNISCOPE_MAILBOX_MAGIC) */
-    uint32_t version;                            /* Structure version */
-    volatile uint32_t seq;                       /* Incremented on each update */
-    volatile uint32_t status;                    /* OMNISCOPE_STATUS_* flags */
-    volatile float params[OMNISCOPE_MAX_TUNING_PARAMS]; /* Parameter slots (e.g. kp, ki, kd, filter_hz) */
-    uint32_t reserved[4];
-} __attribute__((aligned(4))) omniscope_mailbox_t;
-
-/**
- * @brief Transient Trace Point (10kHz+ ISR sampled)
- */
-typedef struct {
-    uint32_t timestamp_us;                       /* Microsecond or CPU clock counter */
-    float channels[OMNISCOPE_TRACE_CHANNELS];    /* e.g. target, actual, error, output */
+    uint32_t timestamp_us;
+    float channels[OMNISCOPE_TRACE_CHANNELS];
 } __attribute__((aligned(4))) omniscope_trace_point_t;
 
 /**
- * @brief Oscilloscope Ring Buffer for Transient Capture
- * Records high-frequency data in control ISR without halting CPU.
+ * @brief 触发前后抓拍用的环形缓冲。
  */
 typedef struct {
-    volatile uint32_t head;                      /* Write pointer */
-    volatile uint32_t triggered;                 /* 1 if trigger event fired */
-    volatile uint32_t trigger_index;             /* Buffer index where trigger happened */
-    uint32_t buffer_size;                        /* Number of points (OMNISCOPE_TRACE_BUFFER_SIZE) */
+    volatile uint32_t head;
+    volatile uint32_t triggered;
+    volatile uint32_t trigger_index;
+    uint32_t buffer_size;
     omniscope_trace_point_t samples[OMNISCOPE_TRACE_BUFFER_SIZE];
 } __attribute__((aligned(4))) omniscope_trace_buffer_t;
 
 /**
- * @brief SeqLock structure for atomic multi-variable snapshot
+ * @brief 多变量一致读取的 SeqLock。
  */
 typedef struct {
     volatile uint32_t sequence;
 } omniscope_seqlock_t;
 
-/* --- Mailbox Functions --- */
-
-void omniscope_mailbox_init(omniscope_mailbox_t *mb);
-bool omniscope_mailbox_has_update(const omniscope_mailbox_t *mb);
-void omniscope_mailbox_acknowledge(omniscope_mailbox_t *mb);
-void omniscope_mailbox_set_param(omniscope_mailbox_t *mb, uint32_t index, float value);
-float omniscope_mailbox_get_param(const omniscope_mailbox_t *mb, uint32_t index, float default_val);
-
-/* --- High-Speed Trace Buffer Functions --- */
-
+/**
+ * @brief 清空环缓并写好容量。
+ * @param buf 共享迹缓冲。
+ */
 void omniscope_trace_init(omniscope_trace_buffer_t *buf);
-void omniscope_trace_record(omniscope_trace_buffer_t *buf, uint32_t timestamp_us, const float channels[OMNISCOPE_TRACE_CHANNELS]);
+
+/**
+ * @brief 往环里写一路 4 通道采样。
+ * @param buf 共享迹缓冲。
+ * @param timestamp_us 采样时刻。
+ * @param channels 4 路 float。
+ */
+void omniscope_trace_record(omniscope_trace_buffer_t *buf, uint32_t timestamp_us,
+                            const float channels[OMNISCOPE_TRACE_CHANNELS]);
+
+/**
+ * @brief 记下当前 head 作为触发点。
+ * @param buf 共享迹缓冲。
+ */
 void omniscope_trace_trigger(omniscope_trace_buffer_t *buf);
 
-/* --- SeqLock Functions (Atomic Snapshot) --- */
-
+/**
+ * @brief 把序号清零。
+ * @param lock SeqLock。
+ */
 void omniscope_seqlock_init(omniscope_seqlock_t *lock);
+
+/**
+ * @brief 写开始：奇数序号表示正在写。
+ * @param lock SeqLock。
+ */
 void omniscope_seqlock_write_begin(omniscope_seqlock_t *lock);
+
+/**
+ * @brief 写结束：偶数序号表示可读。
+ * @param lock SeqLock。
+ */
 void omniscope_seqlock_write_end(omniscope_seqlock_t *lock);
+
+/**
+ * @brief 读开始：记下当时序号。
+ * @param lock SeqLock。
+ * @return 当前序号。
+ */
 uint32_t omniscope_seqlock_read_begin(const omniscope_seqlock_t *lock);
+
+/**
+ * @brief 读完后检查是否需要重读。
+ * @param lock SeqLock。
+ * @param start_seq `read_begin` 记下的序号。
+ * @return 写穿或奇数序号则为真。
+ */
 bool omniscope_seqlock_read_retry(const omniscope_seqlock_t *lock, uint32_t start_seq);
 
 #ifdef __cplusplus
