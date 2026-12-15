@@ -10,6 +10,7 @@ import type {
   ElfMatch,
   FieldMode,
   HistoryPoint,
+  SerialPort,
   SwdSnapshot,
   SymbolRow,
   WatchArrayPayload,
@@ -17,6 +18,8 @@ import type {
   WriteStatus,
 } from "./types";
 import "./swd.css";
+
+const BAUD_RATES = [9600, 19200, 38400, 57600, 115200, 230400, 460800, 921600];
 
 function OscilloscopeSettings({
   channels,
@@ -33,6 +36,18 @@ function OscilloscopeSettings({
   onPortChange,
   isPaused,
   onTogglePaused,
+  plotSource,
+  onPlotSourceChange,
+  serialPorts,
+  serialDevice,
+  serialBaud,
+  serialOpen,
+  justfloatN,
+  onSerialDeviceChange,
+  onSerialBaudChange,
+  onSerialToggle,
+  onJustfloatNChange,
+  onRefreshPorts,
 }: {
   channels: Record<number, string>;
   plotted: Record<string, boolean>;
@@ -48,6 +63,18 @@ function OscilloscopeSettings({
   onPortChange: (value: string) => void;
   isPaused: boolean;
   onTogglePaused: () => void;
+  plotSource: "swd" | "uart";
+  onPlotSourceChange: (value: "swd" | "uart") => void;
+  serialPorts: SerialPort[];
+  serialDevice: string;
+  serialBaud: number;
+  serialOpen: boolean;
+  justfloatN: number;
+  onSerialDeviceChange: (value: string) => void;
+  onSerialBaudChange: (value: number) => void;
+  onSerialToggle: () => void;
+  onJustfloatNChange: (value: number) => void;
+  onRefreshPorts: () => void;
 }) {
   const [expanded, setExpanded] = useState(true);
   const entries = Object.entries(channels).filter(([, name]) => name);
@@ -58,7 +85,7 @@ function OscilloscopeSettings({
         <span className="mono swd-settings-count">{entries.length} 通道</span>
       </div>
       <button type="button" className="swd-settings-group" onClick={() => setExpanded((value) => !value)}>
-        <span>{expanded ? "▾" : "▸"} 固件 Plot</span>
+        <span>{expanded ? "▾" : "▸"} {plotSource === "uart" ? "UART Plot" : "固件 Plot"}</span>
         <span className="mono">{entries.length}</span>
       </button>
       {expanded && (
@@ -77,6 +104,48 @@ function OscilloscopeSettings({
         </div>
       )}
       <div className="swd-left-settings">
+        <label className="swd-field-label">数据源</label>
+        <select value={plotSource} onChange={(e) => onPlotSourceChange(e.target.value as "swd" | "uart")}>
+          <option value="swd">SWD FIFO</option>
+          <option value="uart">串口</option>
+        </select>
+        {plotSource === "uart" && (
+          <>
+            <label className="swd-field-label">串口</label>
+            <div className="swd-left-settings-row">
+              <select value={serialDevice} onChange={(e) => onSerialDeviceChange(e.target.value)}>
+                <option value="">选择端口</option>
+                {serialPorts.map((port) => (
+                  <option key={port.device} value={port.device}>
+                    {port.device}
+                  </option>
+                ))}
+              </select>
+              <button type="button" className="ghost" onClick={onRefreshPorts}>
+                刷新
+              </button>
+            </div>
+            <label className="swd-field-label">波特率</label>
+            <select value={serialBaud} onChange={(e) => onSerialBaudChange(Number(e.target.value))}>
+              {BAUD_RATES.map((rate) => (
+                <option key={rate} value={rate}>
+                  {rate}
+                </option>
+              ))}
+            </select>
+            <button type="button" className={serialOpen ? "ghost" : "primary"} onClick={onSerialToggle}>
+              {serialOpen ? "断开串口" : "打开串口"}
+            </button>
+            <label className="swd-field-label">JustFloat 通道数</label>
+            <input
+              type="number"
+              min={1}
+              max={16}
+              value={justfloatN}
+              onChange={(e) => onJustfloatNChange(Number(e.target.value))}
+            />
+          </>
+        )}
         <label className="swd-field-label">速率限制 (B/s)</label>
         <input
           type="number"
@@ -135,6 +204,28 @@ export function SwdPage() {
   const historyRef = useRef<Record<string, HistoryPoint[]>>({});
   const [sparklines, setSparklines] = useState<Record<string, number[]>>({});
   const [isPaused, setIsPaused] = useState(false);
+  const [plotSource, setPlotSource] = useState<"swd" | "uart">("swd");
+  const [justfloatN, setJustfloatN] = useState(8);
+  const [serialPorts, setSerialPorts] = useState<SerialPort[]>([]);
+  const [serialDevice, setSerialDevice] = useState("");
+  const [serialBaud, setSerialBaud] = useState(115200);
+  const [serialOpen, setSerialOpen] = useState(false);
+
+  const fetchSerialPorts = async () => {
+    const res = await getJson<{
+      ports: SerialPort[];
+      open?: boolean;
+      port?: string;
+      baud?: number;
+    }>(`${base}/serial/ports`);
+    setSerialPorts(res.ports || []);
+    if (typeof res.open === "boolean") setSerialOpen(res.open);
+    if (res.port) setSerialDevice(res.port);
+    else if (res.ports?.length) {
+      setSerialDevice((prev) => prev || res.ports[0].device);
+    }
+    if (res.baud) setSerialBaud(res.baud);
+  };
 
   useEffect(() => {
     getJson<SwdSnapshot>(`${base}/snapshot`).then((st) => {
@@ -144,6 +235,13 @@ export function SwdPage() {
       setHostInput(st.host || "127.0.0.1");
       setPortInput(st.telnet_port ? String(st.telnet_port) : "");
       if (st.rate_limit_bps) setRateLimitInput(st.rate_limit_bps);
+      if (st.plot_source) setPlotSource(st.plot_source);
+      if (st.justfloat_n) setJustfloatN(st.justfloat_n);
+      if (st.serial) {
+        setSerialOpen(Boolean(st.serial.open));
+        if (st.serial.port) setSerialDevice(st.serial.port);
+        if (st.serial.baud) setSerialBaud(st.serial.baud);
+      }
       if (st.omniscope?.plot_channels) {
         const names: Record<number, string> = {};
         const toggles: Record<string, boolean> = {};
@@ -162,6 +260,7 @@ export function SwdPage() {
       if (res.entries) setWatchEntries(res.entries);
       if (res.values) setWatchValues(res.values);
     });
+    fetchSerialPorts();
   }, [base]);
 
   useEffect(() => {
@@ -198,6 +297,19 @@ export function SwdPage() {
         setPlotChNames((prev) => ({ ...prev, ...names }));
       }
       if (typeof state.omniscope?.plot_dropped === "number") setPlotDropped(state.omniscope.plot_dropped);
+      if (state.plot_source) setPlotSource(state.plot_source);
+      if (state.justfloat_n) setJustfloatN(state.justfloat_n);
+      if (state.serial) {
+        setSerialOpen(Boolean(state.serial.open));
+        if (state.serial.port) setSerialDevice(state.serial.port);
+        if (state.serial.baud) setSerialBaud(state.serial.baud);
+      }
+    } else if (type === "serial") {
+      if (ev.dir === "status") {
+        setSerialOpen(Boolean(ev.open));
+        if (ev.port) setSerialDevice(String(ev.port));
+        if (ev.baud) setSerialBaud(Number(ev.baud));
+      }
     } else if (type === "swd_plot") {
       const plot = ev as { channels: Record<string, string>; points: [number, number, number][]; dropped?: number };
       if (plot.channels) {
@@ -309,15 +421,32 @@ export function SwdPage() {
     delete historyRef.current[name];
   };
 
-  const saveSettings = async () => {
+  const saveSettings = async (extra: Record<string, unknown> = {}) => {
     const res = await postJson<SwdSnapshot>(`${base}/settings`, {
       project: projectInput.trim(),
       hz: hzInput,
       host: hostInput.trim(),
       telnet_port: portInput.trim() ? Number(portInput.trim()) : null,
       rate_limit_bps: rateLimitInput,
+      plot_source: plotSource,
+      justfloat_n: justfloatN,
+      ...extra,
     });
     setSnap(res);
+  };
+
+  const toggleSerial = async () => {
+    if (serialOpen) {
+      const res = await postJson<{ open: boolean }>(`${base}/serial/close`, {});
+      setSerialOpen(Boolean(res.open));
+      return;
+    }
+    const res = await postJson<{ open: boolean; port?: string; baud?: number; error?: string }>(
+      `${base}/serial/open`,
+      { port: serialDevice, baud: serialBaud }
+    );
+    if (res.error) throw new Error(res.error);
+    setSerialOpen(Boolean(res.open));
   };
 
   const writeParam = async (entry: WatchEntry, rawValue: number) => {
@@ -355,6 +484,24 @@ export function SwdPage() {
           onPortChange={setPortInput}
           isPaused={isPaused}
           onTogglePaused={() => setIsPaused((value) => !value)}
+          plotSource={plotSource}
+          onPlotSourceChange={(value) => {
+            setPlotSource(value);
+            saveSettings({ plot_source: value });
+          }}
+          serialPorts={serialPorts}
+          serialDevice={serialDevice}
+          serialBaud={serialBaud}
+          serialOpen={serialOpen}
+          justfloatN={justfloatN}
+          onSerialDeviceChange={setSerialDevice}
+          onSerialBaudChange={setSerialBaud}
+          onSerialToggle={toggleSerial}
+          onJustfloatNChange={(value) => {
+            setJustfloatN(value);
+            saveSettings({ justfloat_n: value });
+          }}
+          onRefreshPorts={fetchSerialPorts}
         />
         <ChartPanel
           plotPlotted={plotPlotted}

@@ -1157,7 +1157,8 @@
   border-top: 1px solid var(--hairline);
 }
 
-.swd-left-settings input {
+.swd-left-settings input,
+.swd-left-settings select {
   width: 100%;
   padding: 6px 8px;
   font-size: 12px;
@@ -1165,6 +1166,15 @@
   background: var(--canvas);
   border: 1px solid var(--border);
   border-radius: 4px;
+}
+
+.swd-left-settings-row {
+  display: flex;
+  gap: 6px;
+}
+
+.swd-left-settings-row select {
+  flex: 1 1 auto;
 }
 
 .swd-watch-header {
