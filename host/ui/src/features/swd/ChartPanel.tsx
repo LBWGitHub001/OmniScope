@@ -14,6 +14,26 @@ type ZoomChart = Chart & { resetZoom: () => void };
 const DEFAULT_WINDOW_S = 100;
 /** 缓冲至少覆盖当前视窗。 */
 const HISTORY_HOLD_S = 100;
+/** 每路送进 Chart.js 的上限，1 kHz × 100 s 全画会把页面卡死。 */
+const MAX_DRAW_POINTS = 8000;
+
+/**
+ * 把视窗内点数压到 Chart.js 能流畅画的规模。
+ * 1 kHz × 100 s 全量送进 canvas 会卡死，所以按等距抽稀，末点始终保留。
+ * @param points 已按 x 排序的视窗内采样
+ * @param maxPoints 每路送进图表的上限
+ * @return 抽稀后的点列
+ */
+function stridePoints(points: { x: number; y: number }[], maxPoints: number) {
+  if (points.length <= maxPoints) return points;
+  const step = points.length / maxPoints;
+  const out: { x: number; y: number }[] = [];
+  for (let i = 0; i < maxPoints; i++) {
+    out.push(points[Math.floor(i * step)]);
+  }
+  out.push(points[points.length - 1]);
+  return out;
+}
 
 type ChartPanelProps = {
   channels: Record<number, string>;
@@ -170,19 +190,44 @@ export function ChartPanel({
         }
       }
       const t0 = t0Ref.current || 0;
-      const holdBefore = Date.now() / 1000 - Math.max(HISTORY_HOLD_S, windowRef.current);
-      Object.keys(plotHistoryRef.current).forEach((name, index) => {
+      const win = windowRef.current;
+      const holdBefore = Date.now() / 1000 - Math.max(HISTORY_HOLD_S, win);
+      let tmax = 0;
+      Object.keys(plotHistoryRef.current).forEach((name) => {
         const history = plotHistoryRef.current[name] || [];
-        while (history.length > 0 && history[0].t < holdBefore) {
-          history.shift();
+        const cut = history.findIndex((point) => point.t >= holdBefore);
+        if (cut < 0) history.length = 0;
+        else if (cut > 0) history.splice(0, cut);
+        if (history.length > 0) {
+          tmax = Math.max(tmax, history[history.length - 1].t - t0);
         }
+      });
+      // 数据短于视窗时不要把轴拉满 100 s，否则曲线挤在左缘看起来像没波形。
+      const follow = !manualRef.current;
+      const xmin = follow ? (tmax < win ? 0 : tmax - win) : Number(chart.options.scales!.x!.min);
+      const xmax = follow ? (tmax < win ? Math.max(tmax, 1e-3) : tmax) : Number(chart.options.scales!.x!.max);
+      if (follow) {
+        const xScale = chart.options.scales!.x!;
+        xScale.min = xmin;
+        xScale.max = xmax;
+      }
+      Object.keys(plotHistoryRef.current).forEach((name, index) => {
         if (!visible.has(name) || plotted[name] === false) return;
+        const history = plotHistoryRef.current[name] || [];
         if (history.length === 0) return;
+        const inView: { x: number; y: number }[] = [];
+        for (const point of history) {
+          const x = point.t - t0;
+          if (x < xmin) continue;
+          if (x > xmax) break;
+          inView.push({ x, y: point.v });
+        }
+        if (inView.length === 0) return;
         const color = COLORS[(index + 4) % COLORS.length];
         wanted.push({
           label: name,
           borderColor: color,
-          data: history.map((point) => ({ x: point.t - t0, y: point.v })),
+          data: stridePoints(inView, MAX_DRAW_POINTS),
         });
       });
 
@@ -206,17 +251,6 @@ export function ChartPanel({
           data: item.data,
         };
       });
-      if (!manualRef.current) {
-        let tmax = 0;
-        for (const item of wanted) {
-          const last = item.data[item.data.length - 1];
-          if (last) tmax = Math.max(tmax, last.x);
-        }
-        const win = windowRef.current;
-        const xScale = chart.options.scales!.x!;
-        xScale.min = Math.max(0, tmax - win);
-        xScale.max = Math.max(win, tmax);
-      }
       chart.update("none");
       animationId = requestAnimationFrame(updateChart);
     };
