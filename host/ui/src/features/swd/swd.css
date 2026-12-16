@@ -952,12 +952,75 @@
 }
 
 .swd-chart-canvas-host {
+  position: relative;
   width: 100%;
   height: 100%;
 }
 
 .swd-chart-canvas-wrap canvas {
   display: block;
+}
+
+.swd-chart-readout {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.swd-chart-cursor {
+  position: absolute;
+  width: 0;
+  border-left: 1px dashed rgba(230, 233, 238, 0.5);
+}
+
+.swd-chart-hud {
+  position: absolute;
+  min-width: 148px;
+  padding: 6px 8px 5px;
+  color: var(--text);
+  font-size: 11px;
+  line-height: 1.4;
+  background: rgba(16, 18, 22, 0.92);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
+}
+
+.swd-chart-hud-t {
+  margin-bottom: 4px;
+  font-family: var(--mono);
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.swd-chart-hud-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.swd-chart-hud-dot {
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+}
+
+.swd-chart-hud-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.swd-chart-hud-val {
+  flex: none;
+  min-width: 5.5em;
+  font-family: var(--mono);
+  font-variant-numeric: tabular-nums;
+  text-align: right;
 }
 
 .swd-serial-panel {

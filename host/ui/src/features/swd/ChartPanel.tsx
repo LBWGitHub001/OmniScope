@@ -36,6 +36,41 @@ function stridePoints(points: { x: number; y: number }[], maxPoints: number) {
   return out;
 }
 
+type HudRow = { name: string; color: string; value: string };
+
+type Hud = {
+  lineX: number;
+  lineTop: number;
+  lineH: number;
+  hudLeft: number;
+  hudTop: number;
+  tLabel: string;
+  rows: HudRow[];
+};
+
+/**
+ * 有序 history 里最接近 tAbs 的采样。空序列返回 undefined。
+ * 1 kHz 下最近点与线性插值几乎无差别，读数窗用这个就够。
+ * @param history 按 t 递增
+ * @param tAbs 指针时刻（与点的 t 同一套钟）
+ * @return 最近采样；没有点时 undefined
+ */
+function nearestSample(history: HistoryPoint[], tAbs: number): HistoryPoint | undefined {
+  const n = history.length;
+  if (n === 0) return undefined;
+  let lo = 0;
+  let hi = n - 1;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if (history[mid].t < tAbs) lo = mid + 1;
+    else hi = mid;
+  }
+  if (lo === 0) return history[0];
+  const prev = history[lo - 1];
+  const cur = history[lo];
+  return tAbs - prev.t <= cur.t - tAbs ? prev : cur;
+}
+
 type ChartPanelProps = {
   channels: Record<number, string>;
   plotPlotted: Record<string, boolean>;
@@ -79,6 +114,9 @@ export function ChartPanel({
   const channelsRef = useRef(channels);
   channelsRef.current = channels;
   const mouseX = useRef(0);
+  const mouseY = useRef(0);
+  const hoverRef = useRef(false);
+  const [hud, setHud] = useState<Hud | null>(null);
   const t0Ref = useRef<number | null>(null);
   const manualRef = useRef(false);
   const [manual, setManual] = useState(false);
@@ -143,6 +181,22 @@ export function ChartPanel({
         responsive: false,
         maintainAspectRatio: false,
         animation: false,
+        interaction: { mode: "nearest", intersect: false },
+        plugins: {
+          legend: {
+            display: true,
+            labels: {
+              color: legendColor,
+              font: { family: "Inter, sans-serif", size: 11, weight: 600 },
+              boxWidth: 10,
+              boxHeight: 10,
+              usePointStyle: true,
+              pointStyle: "circle",
+            },
+          },
+          tooltip: { enabled: false },
+          zoom: zoomPluginOptions({ mouseX, beginManualView }),
+        },
         scales: {
           x: {
             type: "linear",
@@ -164,20 +218,6 @@ export function ChartPanel({
             grid: { color: gridColor },
           },
         },
-        plugins: {
-          legend: {
-            display: true,
-            labels: {
-              color: legendColor,
-              font: { family: "Inter, sans-serif", size: 11, weight: 600 },
-              boxWidth: 10,
-              boxHeight: 10,
-              usePointStyle: true,
-              pointStyle: "circle",
-            },
-          },
-          zoom: zoomPluginOptions({ mouseX, beginManualView }),
-        },
       },
     }) as ZoomChart;
     chartRef.current = chart;
@@ -185,11 +225,17 @@ export function ChartPanel({
     const onMove = (event: MouseEvent) => {
       const rect = canvas.getBoundingClientRect();
       mouseX.current = event.clientX - rect.left;
+      mouseY.current = event.clientY - rect.top;
+      hoverRef.current = true;
+    };
+    const onLeave = () => {
+      hoverRef.current = false;
     };
     const onDblClick = () => {
       resetView();
     };
     canvas.addEventListener("mousemove", onMove);
+    canvas.addEventListener("mouseleave", onLeave);
     canvas.addEventListener("dblclick", onDblClick);
 
     let lastWidth = 0;
@@ -327,6 +373,49 @@ export function ChartPanel({
       else if (source === "uart" && !open) text = "未打开串口";
       else if (n === 0) text = source === "uart" ? "等待串口数据" : "等待固件通道";
       setEmptyText((prev) => (prev === text ? prev : text));
+
+      // 轴更新后再换算指针时刻，竖线对齐当前 X；窗跟右下，贴边翻到左/上。
+      if (!hoverRef.current) {
+        setHud((prev) => (prev === null ? prev : null));
+      } else {
+        const xScale = chart.scales.x;
+        const area = chart.chartArea;
+        const tRel = xScale.getValueForPixel(mouseX.current);
+        const rows: HudRow[] = [];
+        Object.entries(channelsRef.current).forEach(([id, name]) => {
+          if (!name || !visible.has(name) || plotted[name] === false) return;
+          const history = plotHistoryRef.current[name] || [];
+          const sample = nearestSample(history, t0 + tRel);
+          rows.push({
+            name,
+            color: COLORS[Number(id) % COLORS.length],
+            value: sample === undefined ? "—" : sample.v.toFixed(4),
+          });
+        });
+        if (rows.length === 0) {
+          setHud((prev) => (prev === null ? prev : null));
+        } else {
+          const hudW = 168;
+          const hudH = 28 + rows.length * 18;
+          const hostW = host.clientWidth;
+          const hostH = host.clientHeight;
+          let hudLeft = mouseX.current + 12;
+          let hudTop = mouseY.current + 12;
+          if (hudLeft + hudW > hostW - 4) hudLeft = mouseX.current - 12 - hudW;
+          if (hudTop + hudH > hostH - 4) hudTop = mouseY.current - 12 - hudH;
+          if (hudLeft < 4) hudLeft = 4;
+          if (hudTop < 4) hudTop = 4;
+          setHud({
+            lineX: mouseX.current,
+            lineTop: area.top,
+            lineH: area.bottom - area.top,
+            hudLeft,
+            hudTop,
+            tLabel: `${tRel.toFixed(3)} s`,
+            rows,
+          });
+        }
+      }
       animationId = requestAnimationFrame(updateChart);
     };
 
@@ -336,6 +425,7 @@ export function ChartPanel({
       if (resizeFrame) cancelAnimationFrame(resizeFrame);
       observer.disconnect();
       canvas.removeEventListener("mousemove", onMove);
+      canvas.removeEventListener("mouseleave", onLeave);
       canvas.removeEventListener("dblclick", onDblClick);
       chart.destroy();
       chartRef.current = null;
@@ -410,6 +500,24 @@ export function ChartPanel({
       <div className="swd-chart-canvas-wrap">
         <div className="swd-chart-canvas-host" ref={hostRef}>
           <canvas ref={chartCanvasRef} />
+          {hud && (
+            <div className="swd-chart-readout" aria-hidden="true">
+              <div
+                className="swd-chart-cursor"
+                style={{ left: hud.lineX, top: hud.lineTop, height: hud.lineH }}
+              />
+              <div className="swd-chart-hud" style={{ left: hud.hudLeft, top: hud.hudTop }}>
+                <div className="swd-chart-hud-t">t = {hud.tLabel}</div>
+                {hud.rows.map((row) => (
+                  <div key={row.name} className="swd-chart-hud-row">
+                    <span className="swd-chart-hud-dot" style={{ background: row.color }} />
+                    <span className="swd-chart-hud-name">{row.name}</span>
+                    <span className="swd-chart-hud-val">{row.value}</span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
         </div>
         {emptyText && <div className="swd-chart-empty">{emptyText}</div>}
       </div>
