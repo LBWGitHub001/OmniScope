@@ -177,26 +177,32 @@ class SwdFeature(Feature):
             self._flush_plot_batch()
 
     def _on_uart_bytes(self, chunk: bytes) -> None:
-        """串口字节：优先 OMSU，否则 JustFloat；用 SWD 已读名字换 id。"""
+        """串口字节：优先 OMSU，否则 JustFloat；用 SWD 已读名字换 id。
+
+        合批满 16ms 会 ``publish``，而 ``publish`` 还要拿 ``_swd_lock``。
+        若在持锁时 flush，同一把非重入锁死锁，HTTP 被占满，
+        页面上「断开串口」点了像没反应。
+        """
         with self._swd_lock:
             if self.plot_source != "uart":
                 return
-            omsu_frames = self._omsu.feed(chunk)
-            if omsu_frames:
-                names = self.sampler.plot_name_map()
-                for frame in omsu_frames:
-                    channels = {}
-                    points = []
-                    for ch, ts, val in frame["points"]:
-                        name = names.get(ch)
-                        channels[ch] = name if name else f"ch{ch}"
-                        points.append([ch, ts, val])
-                    self._queue_plot_points(channels, points)
-                return
-            for values in self._justfloat.feed(chunk, self.justfloat_n):
-                channels = {i: f"ch{i}" for i in range(len(values))}
-                points = [[i, 0, value] for i, value in enumerate(values)]
+            justfloat_n = self.justfloat_n
+            names = self.sampler.plot_name_map()
+        omsu_frames = self._omsu.feed(chunk)
+        if omsu_frames:
+            for frame in omsu_frames:
+                channels = {}
+                points = []
+                for ch, ts, val in frame["points"]:
+                    name = names.get(ch)
+                    channels[ch] = name if name else f"ch{ch}"
+                    points.append([ch, ts, val])
                 self._queue_plot_points(channels, points)
+            return
+        for values in self._justfloat.feed(chunk, justfloat_n):
+            channels = {i: f"ch{i}" for i in range(len(values))}
+            points = [[i, 0, value] for i, value in enumerate(values)]
+            self._queue_plot_points(channels, points)
 
     @staticmethod
     def _hex(addr: Optional[int]) -> Optional[str]:

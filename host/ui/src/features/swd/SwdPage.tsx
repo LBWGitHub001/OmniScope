@@ -498,6 +498,7 @@ export function SwdPage() {
 
   const toggleSerial = async () => {
     if (serialOpen) {
+      setSerialOpen(false);
       const res = await postJson<{ open: boolean }>(`${base}/serial/close`, {});
       setSerialOpen(Boolean(res.open));
       return;
