@@ -263,6 +263,7 @@ export function SwdPage() {
         const names: Record<number, string> = {};
         const toggles: Record<string, boolean> = {};
         st.omniscope.plot_channels.forEach((channel) => {
+          if (!channel.name) return;
           names[channel.index] = channel.name;
           toggles[channel.name] = true;
         });
@@ -336,9 +337,9 @@ export function SwdPage() {
       if (state.omniscope?.plot_channels) {
         const names: Record<number, string> = {};
         state.omniscope.plot_channels.forEach((channel) => {
-          names[channel.index] = channel.name;
+          if (channel.name) names[channel.index] = channel.name;
         });
-        setPlotChNames((prev) => ({ ...prev, ...names }));
+        setPlotChNames(names);
       }
       if (typeof state.omniscope?.plot_dropped === "number") setPlotDropped(state.omniscope.plot_dropped);
       if (state.plot_source) {
@@ -363,31 +364,15 @@ export function SwdPage() {
       snap?.omniscope?.plot_channels?.forEach((channel) => {
         if (channel.name) swdNames[channel.index] = channel.name;
       });
-      if (plot.channels) {
-        setPlotChNames((prev) => {
-          const next = { ...prev };
-          Object.entries(plot.channels).forEach(([key, value]) => {
-            const id = Number(key);
-            if (swdNames[id]) {
-              next[id] = swdNames[id];
-              return;
-            }
-            if (value === `ch${id}` && next[id] && next[id] !== value) {
-              return;
-            }
-            next[id] = value;
-          });
-          return next;
-        });
-      }
+      Object.entries(plotChNames).forEach(([key, value]) => {
+        if (value) swdNames[Number(key)] = value;
+      });
       if (typeof plot.dropped === "number") setPlotDropped(plot.dropped);
       if (!isPaused && Array.isArray(plot.points)) {
         const now = Date.now() / 1000;
         plot.points.forEach(([channel, timestamp, value]) => {
-          const name =
-            swdNames[channel] ?? plot.channels?.[String(channel)] ?? `ch${channel}`;
-          if (swdNames[channel]) delete plotHistoryRef.current[`ch${channel}`];
-          if (!Number.isFinite(value)) return;
+          const name = swdNames[channel];
+          if (!name || !Number.isFinite(value)) return;
           if (!plotHistoryRef.current[name]) plotHistoryRef.current[name] = [];
           const history = plotHistoryRef.current[name];
           const t = timestamp ? timestamp / 1e6 : now;

@@ -61,7 +61,9 @@ class OmsuDecoder:
         for _ in range(n):
             ch = buf[off]
             val = struct.unpack_from("<f", buf, off + 1)[0]
-            points.append((ch, ts_us, val))
+            # 帧长仍按 n 切；id 越界的点丢掉，避免错帧把流切歪。
+            if ch < OMSU_MAX_CH:
+                points.append((ch, ts_us, val))
             off += 5
         del buf[:need]
         return {"ts_us": ts_us, "points": points}

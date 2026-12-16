@@ -308,8 +308,16 @@ class Sampler:
         self.owner.publish(row)
 
     def plot_name_map(self) -> dict:
-        """SWD 已读的 plot.channels：id → 名字。"""
-        return {c["index"]: c["name"] for c in self.plot_channels}
+        """SWD 已读的 plot.channels：id → 名字。
+
+        只收 ``active`` 且名字非空的项。UART 示波把这张表当合法 id 集，
+        表空则全部丢掉，避免错帧冒出 chN。
+        """
+        return {
+            channel["index"]: channel["name"]
+            for channel in self.plot_channels
+            if channel["active"] and channel["name"]
+        }
 
     def _tick_plot(self) -> None:
         """Plot 吃 Watch 预留之外的剩余带宽。数据源为 uart 时不排空 FIFO。"""
