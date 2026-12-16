@@ -43,7 +43,6 @@ export type SwdSnapshot = {
   recording?: boolean;
   log?: string;
   plot_source?: "swd" | "uart";
-  justfloat_n?: number;
   serial?: { open: boolean; port: string; baud: number };
 };
 

@@ -55,7 +55,7 @@ flowchart LR
 1. **零停机调试**：上位机经 OpenOCD telnet（`mdw`/`mwv`/`mww`）直接访问 SRAM，CPU 全程运行，ISR 不打断。
 2. **ELF 符号自动发现**：固件按约定命名全局变量 `g_omniscope_plot` / `g_omniscope_watch`，上位机从 ELF 符号表取地址，无需手填。业务全局量目录来自 `nm -l` 的 `application/` `bsp/` `components/`。
 3. **在线调参**：`watch` PARAM 项上位机滑杆按宽度 `mwb`/`mwh`/`mww` 直写变量，固件零干预。
-4. **波形推送**：`OMNISCOPE_PLOT` 按名推入 SRAM FIFO，同时 stage 到 UART。对照表就是 `g_omniscope_plot.channels[]`，id = 下标 0..15。Host 用 SWD 读表；UART 只带 u8 id（OMSU）。JustFloat 仅 Host 兼容无名固件。
+4. **波形推送**：`OMNISCOPE_PLOT` 按名推入 SRAM FIFO，同时 stage 到 UART。对照表就是 `g_omniscope_plot.channels[]`，id = 下标 0..15。Host 用 SWD 读表；UART 只带 u8 id（OMSU+CRC）。工程不要调 flush。
 5. **变量监视**：Watch 轮询集（打标项 + 用户勾选）占用预留配额；大数组版本号变化才分块拉 payload。
 6. **瞬态抓取**：1kHz+ ISR 中向 trace 环写 4 通道采样，`omniscope_trace_trigger` 打触发标记。Host 前端不展示 trace。
 7. **带宽调度**：Watch 预留约 2 KB/s，剩余动态给 plot 排空。总额度默认 8 KB/s。
@@ -175,7 +175,6 @@ OMNISCOPE_PLOT(plot_ptr, name, value);
 ```c
 OMNISCOPE_PLOT(&g_omniscope_plot, "gimbal.yaw", yaw_deg);
 OMNISCOPE_PLOT(&g_omniscope_plot, "gimbal.pitch", pitch_deg);
-omniscope_plot_uart_flush();
 ```
 
 ### 3.4 plot UART（OMSU）
@@ -185,18 +184,16 @@ omniscope_plot_uart_flush();
 帧：
 
 ```
-"OMSU" | 0x02 | n:u8 | ts_us:u32 | n × (id:u8, f32)
+"OMSU" | 0x02 | n:u8 | n × (id:u8, f32) | crc16
 ```
 
-SDK 双缓冲。工程填 `omniscope_uart_ops_t`（`write` / `ready`），SDK 不含 HAL。`ready()` 为假则丢这一拍。
+crc16：CCITT `0x1021`，初值 `0xFFFF`，覆盖 type 到最后一个 f32。线路上无时间戳。同一 id 再次 stage 时 SDK 把当前 mask 打成一帧入环（满丢最旧）；`ready()` 为真就 `write()`。工程填 `omniscope_uart_ops_t`（`write` / `ready` / `enter` / `leave`），SDK 不含 HAL。DMA 完成时调 `omniscope_plot_uart_tx_done()`。
 
 ```c
-omniscope_plot_uart_bind(&kOps);  /* 工程实现 write/ready，例如 huart DMA */
+omniscope_plot_uart_bind(&kOps);  /* 工程实现 write/ready/enter/leave */
 OMNISCOPE_PLOT(&g_omniscope_plot, "accel.lin.x", x);
-omniscope_plot_uart_flush();
+/* HAL_UART_TxCpltCallback 里调 omniscope_plot_uart_tx_done() */
 ```
-
-无名固件仍可发 JustFloat（`n×f32` + `00 00 80 7F`）；Host 用 `chN`，不要和 OMSU 混在同一口。
 
 ### 3.5 watch 监视与参数表（header-only）
 
@@ -400,7 +397,6 @@ static void OmniDemo_Loop(void)
         s_plot_div = 0;
         OMNISCOPE_PLOT(&g_omniscope_plot, "gimbal.yaw", g_yaw_deg);
         OMNISCOPE_PLOT(&g_omniscope_plot, "pid.kp", g_pid_kp);
-        omniscope_plot_uart_flush();
     }
 
     /* 4.5 大数组更新 + touch 版本号 (10Hz 节流): host 仅在版本变化后重拉 payload */
@@ -456,7 +452,7 @@ openocd -f stm32f4discovery.cfg
 # 3. 浏览器打开 http://127.0.0.1:8080/ 进入 SWD 页, 选择工程目录定位最新 ELF
 ```
 
-上位机 `swd.py` 自动解析 ELF 符号 `g_omniscope_plot` / `g_omniscope_watch`。SWD 页左中右：示波设置 / 曲线 / Watch。示波默认串口（OMSU / JustFloat），也可改 SWD FIFO。UART 路径每拍必须 `omniscope_plot_uart_flush()`。名字仍 SWD 读 `channels[]`；JustFloat 显示 `chN`。Watch 始终走 SWD。Watch 预留约 2 KB/s，剩余给 plot 排空。
+上位机 `swd.py` 自动解析 ELF 符号 `g_omniscope_plot` / `g_omniscope_watch`。SWD 页左中右：示波设置 / 曲线 / Watch。示波默认串口 OMSU+CRC（921600），也可改 SWD FIFO。工程只调 `OMNISCOPE_PLOT`。名字仍 SWD 读 `channels[]`。Watch 始终走 SWD。Watch 预留约 2 KB/s，剩余给 plot 排空。
 
 **固件侧注意事项**：
 

@@ -43,11 +43,9 @@ function OscilloscopeSettings({
   serialDevice,
   serialBaud,
   serialOpen,
-  justfloatN,
   onSerialDeviceChange,
   onSerialBaudChange,
   onSerialToggle,
-  onJustfloatNChange,
   onRefreshPorts,
 }: {
   channels: Record<number, string>;
@@ -70,11 +68,9 @@ function OscilloscopeSettings({
   serialDevice: string;
   serialBaud: number;
   serialOpen: boolean;
-  justfloatN: number;
   onSerialDeviceChange: (value: string) => void;
   onSerialBaudChange: (value: number) => void;
   onSerialToggle: () => void;
-  onJustfloatNChange: (value: number) => void;
   onRefreshPorts: () => void;
 }) {
   const [expanded, setExpanded] = useState(true);
@@ -128,7 +124,7 @@ function OscilloscopeSettings({
             </div>
             <label className="swd-field-label">波特率</label>
             <select
-              value={String(Number(serialBaud) || 115200)}
+              value={String(Number(serialBaud) || 921600)}
               onChange={(e) => onSerialBaudChange(Number(e.target.value))}
             >
               {BAUD_RATES.map((rate) => (
@@ -140,14 +136,6 @@ function OscilloscopeSettings({
             <button type="button" className={serialOpen ? "ghost" : "primary"} onClick={onSerialToggle}>
               {serialOpen ? "断开串口" : "打开串口"}
             </button>
-            <label className="swd-field-label">JustFloat 通道数</label>
-            <input
-              type="number"
-              min={1}
-              max={16}
-              value={justfloatN}
-              onChange={(e) => onJustfloatNChange(Number(e.target.value))}
-            />
           </>
         )}
         <label className="swd-field-label">速率限制 (B/s)</label>
@@ -209,10 +197,9 @@ export function SwdPage() {
   const [sparklines, setSparklines] = useState<Record<string, number[]>>({});
   const [isPaused, setIsPaused] = useState(false);
   const [plotSource, setPlotSource] = useState<"swd" | "uart">("uart");
-  const [justfloatN, setJustfloatN] = useState(8);
   const [serialPorts, setSerialPorts] = useState<SerialPort[]>([]);
   const [serialDevice, setSerialDevice] = useState(() => loadPlotPrefs()?.port || "");
-  const [serialBaud, setSerialBaud] = useState(() => loadPlotPrefs()?.baud || 115200);
+  const [serialBaud, setSerialBaud] = useState(() => loadPlotPrefs()?.baud || 921600);
   const [serialOpen, setSerialOpen] = useState(false);
   const [viewMode, setViewMode] = useState<PlotViewMode>(() => loadPlotPrefs()?.viewMode || "sliding");
   const [windowSec, setWindowSec] = useState(() => loadPlotPrefs()?.windowSec || DEFAULT_WINDOW_S);
@@ -253,7 +240,6 @@ export function SwdPage() {
       } else if (st.plot_source) {
         setPlotSource(st.plot_source);
       }
-      if (st.justfloat_n) setJustfloatN(st.justfloat_n);
       if (st.serial) {
         setSerialOpen(Boolean(st.serial.open));
         if (st.serial.port) setSerialDevice(st.serial.port);
@@ -346,7 +332,6 @@ export function SwdPage() {
         if (userPickedSource.current) setPlotSource(state.plot_source);
         else setPlotSource("uart");
       }
-      if (state.justfloat_n) setJustfloatN(state.justfloat_n);
       if (state.serial) {
         setSerialOpen(Boolean(state.serial.open));
         if (state.serial.port) setSerialDevice(state.serial.port);
@@ -475,7 +460,6 @@ export function SwdPage() {
       telnet_port: portInput.trim() ? Number(portInput.trim()) : null,
       rate_limit_bps: rateLimitInput,
       plot_source: plotSource,
-      justfloat_n: justfloatN,
       ...extra,
     });
     setSnap(res);
@@ -554,14 +538,9 @@ export function SwdPage() {
           serialDevice={serialDevice}
           serialBaud={serialBaud}
           serialOpen={serialOpen}
-          justfloatN={justfloatN}
           onSerialDeviceChange={setSerialDevice}
           onSerialBaudChange={setSerialBaud}
           onSerialToggle={toggleSerial}
-          onJustfloatNChange={(value) => {
-            setJustfloatN(value);
-            saveSettings({ justfloat_n: value });
-          }}
           onRefreshPorts={fetchSerialPorts}
         />
         <ChartPanel

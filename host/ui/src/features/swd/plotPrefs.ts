@@ -18,7 +18,10 @@ export type PlotPrefs = {
 export function loadPlotPrefs(): PlotPrefs | null {
   const raw = localStorage.getItem(PLOT_PREFS_KEY);
   if (!raw) return null;
-  return JSON.parse(raw) as PlotPrefs;
+  const prefs = JSON.parse(raw) as PlotPrefs;
+  // 旧默认 115200 当未设置，示波口已改 921600。
+  if (prefs.baud === 115200) prefs.baud = 921600;
+  return prefs;
 }
 
 /**

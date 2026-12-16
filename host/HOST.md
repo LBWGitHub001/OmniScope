@@ -66,8 +66,8 @@ host/
 - 标定：车上 `./build/calibrate`（beacon `app=calibrate`），首页车辆列表点进去即可。
 
 ## SWD 页（OpenOCD 非侵入式调试）
-- 左中右：示波设置 / 曲线 / Watch。固件 `g_omniscope_plot` 按名推流；对照表是 `channels[]`（id=下标）。Host 用 SWD 读表。UART 只带 u8 id（OMSU）；JustFloat 无名固件显示 `chN`。
-- 左栏数据源默认 **串口**（也可改 SWD FIFO）。记住上次端口/波特率，端口还在则自动打开。串口源不叠 FIFO 曲线。Watch 始终走 SWD。工程侧 `OMNISCOPE_PLOT` 之后必须 `omniscope_plot_uart_flush()`，否则 OMSU 不会发出。
-- 示波器工具条：滑动 / 居中 / 暂停、窗口秒、历史秒；鼠标视窗与 Watch「绘图」共用 `chartjs-plugin-zoom`。X 轴用 MCU `ts_us`。
+- 左中右：示波设置 / 曲线 / Watch。固件 `g_omniscope_plot` 按名推流；对照表是 `channels[]`（id=下标）。Host 用 SWD 读表。UART 只带 u8 id（OMSU+CRC）；无魔数 / CRC 错 / 非法 id 当干扰丢掉。
+- 左栏数据源默认 **串口 921600**（也可改 SWD FIFO）。记住上次端口/波特率，旧 115200 当未设置。端口还在则自动打开。串口源不叠 FIFO 曲线。Watch 始终走 SWD。工程只调 `OMNISCOPE_PLOT`，SDK 自己成帧、入环、DMA 踢下一帧。
+- 示波器工具条：滑动 / 居中 / 暂停、窗口秒、历史秒；鼠标视窗与 Watch「绘图」共用 `chartjs-plugin-zoom`。UART 横轴用 Host 收到时刻。
 - `g_omniscope_watch` 打标的变量置顶并可滑杆 poke。Watch 主列表只显示轮询集。右上角 `+` 搜索 `application/` `bsp/` `components/` 全局量并勾选加入轮询。
 - 带宽：Watch 预留约 2KB/s，剩余动态给 plot 排空。总额度在左栏「速率限制」调节，默认 8192 B/s。

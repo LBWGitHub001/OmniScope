@@ -34,7 +34,7 @@ def parse_hex_payload(text: str) -> bytes:
 class _PosixSerial:
     """Zero-dependency POSIX serial/PTY wrapper using standard library os, termios, select."""
 
-    def __init__(self, port: str, baudrate: int = 115200, timeout: float = 0.2):
+    def __init__(self, port: str, baudrate: int = 921600, timeout: float = 0.2):
         self.port = port
         self.baudrate = baudrate
         self.timeout = timeout
@@ -101,7 +101,7 @@ class _PosixSerial:
 
 
 class SerialLink:
-    """只出字节。OMSU / JustFloat 解码不在这里。"""
+    """只出字节。OMSU 解码不在这里。"""
 
     def __init__(
         self,
@@ -115,7 +115,7 @@ class SerialLink:
         self.stop_ev = threading.Event()
         self.thread: Optional[threading.Thread] = None
         self.port = ""
-        self.baud = 115200
+        self.baud = 921600
 
     def status(self) -> dict:
         with self.lock:
@@ -197,7 +197,9 @@ class SerialLink:
             if not chunk:
                 continue
             if self.on_rx is not None:
+                # 示波路径只回调；hex SSE 会把 921600 打满浏览器。
                 self.on_rx(chunk)
+                continue
             self.publish({
                 "type": "serial",
                 "dir": "rx",

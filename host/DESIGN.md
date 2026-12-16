@@ -359,7 +359,7 @@ apps.hub_app.run(host="0.0.0.0", port=8080, no_browser=False, open_path="/") -> 
 
 ### 4.11 `rdbg.swd`
 
-`proto.py` 只解 OMPL / OMWT。`omsu.py` / `justfloat.py` 解 UART 帧。`client.py` / `link.py` 是 OpenOCD。`sampler.Sampler` 读 plot 表 + FIFO、Watch 轮询。`serial_link.py` 只出字节。`plot_out.emit_swd_plot` 是 SWD/UART 统一出口。`SerialLink` 与 `Recorder` 由 `SwdFeature` 持有。HTTP 仍在 `features/swd.py`。示波默认 `plot_source=uart`，uart 时不叠 FIFO；Watch 始终 SWD。OMSU 用 SWD 已读 `plot.channels` 把 id 换成名字；JustFloat 用 `chN`。UART 点按约 16ms 合批再 SSE。前端 X 用 MCU `ts_us`，视窗插件与 Watch 绘图共用 `chartZoom.ts`。
+`proto.py` 只解 OMPL / OMWT。`omsu.py` 解 UART 采样帧（CRC16，无时间戳）。`client.py` / `link.py` 是 OpenOCD。`sampler.Sampler` 读 plot 表 + FIFO、Watch 轮询。`serial_link.py` 只出字节；示波 `on_rx` 路径不发 hex SSE。`plot_out.emit_swd_plot` 是 SWD/UART 统一出口。`SerialLink` 与 `Recorder` 由 `SwdFeature` 持有。HTTP 仍在 `features/swd.py`。示波默认 `plot_source=uart`、921600，uart 时不叠 FIFO；Watch 始终 SWD。OMSU 用 SWD 已读 `plot.channels` 把 id 换成名字，非法 id 丢掉。UART 点按约 16ms 合批再 SSE。前端 UART 横轴用 Host 收到时刻，视窗插件与 Watch 绘图共用 `chartZoom.ts`。
 
 ---
 

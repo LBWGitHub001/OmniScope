@@ -27,7 +27,6 @@ from ..swd.client import (
     list_data_symbols,
     resolve_symbol,
 )
-from ..swd.justfloat import JustFloatDecoder
 from ..swd.link import SwdLink
 from ..swd.omsu import OmsuDecoder
 from ..swd.plot_out import emit_swd_plot
@@ -73,12 +72,10 @@ class SwdFeature(Feature):
         self.stats = Stats()
         self.rate_limit_bps = DEFAULT_RATE_LIMIT_BPS
         self.plot_source = "uart"
-        self.justfloat_n = 8
         self.meter = BandwidthMeter()
         self.link = SwdLink(self.meter)
         self.sampler = Sampler(self, self.link, self.meter)
         self._omsu = OmsuDecoder()
-        self._justfloat = JustFloatDecoder()
         self._plot_batch_channels: Dict[int, str] = {}
         self._plot_batch_points: List[list] = []
         self._plot_batch_mono = 0.0
@@ -130,11 +127,6 @@ class SwdFeature(Feature):
             if source not in ("swd", "uart"):
                 raise ValueError("plot_source must be swd or uart")
             self.plot_source = source
-        if "justfloat_n" in config and config["justfloat_n"] is not None:
-            n = int(config["justfloat_n"])
-            if n < 1 or n > 16:
-                raise ValueError("justfloat_n must be in [1, 16]")
-            self.justfloat_n = n
 
     def on_stop(self):
         self._flush_plot_batch()
@@ -177,45 +169,28 @@ class SwdFeature(Feature):
             self._flush_plot_batch()
 
     def _on_uart_bytes(self, chunk: bytes) -> None:
-        """串口字节：优先 OMSU，否则 JustFloat；只发 SWD 对照表里的 id。
+        """串口字节只认 OMSU+CRC；只发 SWD 对照表里的 id。
 
         合批满 16ms 会 ``publish``，而 ``publish`` 还要拿 ``_swd_lock``。
-        若在持锁时 flush，同一把非重入锁死锁，HTTP 被占满，
-        页面上「断开串口」点了像没反应。
-
-        对照表未就绪或 id 不在表里的点丢掉，不再发明名 chN。
+        无 id / CRC 错 / JustFloat 当干扰丢掉。对照表未就绪则整段丢。
         """
         with self._swd_lock:
             if self.plot_source != "uart":
                 return
-            justfloat_n = self.justfloat_n
             names = self.sampler.plot_name_map()
         omsu_frames = self._omsu.feed(chunk)
-        if omsu_frames:
-            if names:
-                for frame in omsu_frames:
-                    channels = {}
-                    points = []
-                    for ch, ts, val in frame["points"]:
-                        name = names.get(ch)
-                        if not name:
-                            continue
-                        channels[ch] = name
-                        points.append([ch, ts, val])
-                    if points:
-                        self._queue_plot_points(channels, points)
+        if not names:
             return
-        for values in self._justfloat.feed(chunk, justfloat_n):
-            if not names:
-                return
+        rx_ts = int(time.time() * 1e6)
+        for frame in omsu_frames:
             channels = {}
             points = []
-            for i, value in enumerate(values):
-                name = names.get(i)
+            for ch, _ts, val in frame["points"]:
+                name = names.get(ch)
                 if not name:
                     continue
-                channels[i] = name
-                points.append([i, 0, value])
+                channels[ch] = name
+                points.append([ch, rx_ts, val])
             if points:
                 self._queue_plot_points(channels, points)
 
@@ -258,7 +233,6 @@ class SwdFeature(Feature):
                 "recording": bool(self.recorder and self.recorder.active),
                 "log": self.recorder.path.name if self.recorder and self.recorder.path else "",
                 "plot_source": self.plot_source,
-                "justfloat_n": self.justfloat_n,
                 "serial": self.serial.status(),
             }
 
@@ -301,12 +275,6 @@ class SwdFeature(Feature):
                     self._flush_plot_batch()
                     self.plot_source = source
                     self._omsu.reset()
-                    self._justfloat.reset()
-            if "justfloat_n" in body and body["justfloat_n"] is not None:
-                n = int(body["justfloat_n"])
-                if n < 1 or n > 16:
-                    raise ValueError("justfloat_n must be in [1, 16]")
-                self.justfloat_n = n
         self.publish({"type": "state", **self.snapshot()})
 
     def add_symbol(self, name: str) -> None:
@@ -428,8 +396,7 @@ class SwdFeature(Feature):
         body = json_body(handler)
         try:
             self._omsu.reset()
-            self._justfloat.reset()
-            st = self.serial.open(str(body.get("port", "")), int(body.get("baud", 115200)))
+            st = self.serial.open(str(body.get("port", "")), int(body.get("baud", 921600)))
             send_json(handler, st)
         except Exception as exc:
             send_json(handler, {"error": str(exc)}, code=400)
