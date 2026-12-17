@@ -12,7 +12,8 @@
  * 工程只调 `OMNISCOPE_PLOT`。同一 id 再次 stage 时 SDK 把上一帧入环；
  * DMA 忙则排队，满了丢掉最旧帧。发送完成时调 `omniscope_plot_uart_tx_done`。
  *
- * `omniscope_plot_uart_tx` 为 0 时 stage 不组帧；Host 经 SWD 写成 1 才发。
+ * 每通道一个 `omniscope_plot_uart_en[id]`，BSS 默认 0。Host 在用户勾选
+ * 该通道时经 SWD 写成 1，MCU 才把这一路打进 OMSU；用户看不见这些标志。
  */
 
 #ifndef OMNISCOPE_MCU_PLOT_UART_H
@@ -20,6 +21,9 @@
 
 #include <stdbool.h>
 #include <stdint.h>
+
+/** 与 `OMNISCOPE_PLOT_MAX_CHANNELS` 同宽，避免本头依赖 plot.h。 */
+#define OMNISCOPE_PLOT_UART_CHANNELS 16U
 
 #ifdef __cplusplus
 extern "C" {
@@ -46,17 +50,18 @@ typedef struct {
 void omniscope_plot_uart_bind(const omniscope_uart_ops_t *ops);
 
 /**
- * @brief SWD 闸门：非 0 才组 OMSU。BSS 默认为 0。
+ * @brief 每通道 UART 使能，下标与 plot `channels[]` 相同。
  *
- * Host Watch 项 `plot.uart_tx` 指向这里。关闸只挡串口，SWD FIFO 仍 push。
+ * Host 勾选通道后对 `en[id]` 写 1；未勾选保持 0。不进 Watch 表。
+ * 关某一路只挡串口，SWD FIFO 仍 push。
  */
-extern volatile uint8_t omniscope_plot_uart_tx;
+extern volatile uint8_t omniscope_plot_uart_en[OMNISCOPE_PLOT_UART_CHANNELS];
 
 /**
  * @brief 把本拍一个通道记进待发 mask。
  *
  * 若该 id 已在 mask 里，视为新的一拍：先把上一帧入环再写入。
- * `omniscope_plot_uart_tx==0` 时清 mask 并返回。
+ * `omniscope_plot_uart_en[id]==0` 时去掉该位并返回。
  *
  * @param id 通道下标，与 `channels[]` 一致。
  * @param ts_us 保留给 SRAM FIFO；UART 帧不携带。

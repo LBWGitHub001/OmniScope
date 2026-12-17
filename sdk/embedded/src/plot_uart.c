@@ -26,7 +26,11 @@ static uint8_t s_count;
 static uint8_t s_scratch[OMSU_MAX_FRAME];
 static uint8_t s_sending;
 
-volatile uint8_t omniscope_plot_uart_tx;
+_Static_assert(OMNISCOPE_PLOT_UART_CHANNELS == OMNISCOPE_PLOT_MAX_CHANNELS,
+               "uart en width matches plot channels");
+
+volatile uint8_t omniscope_plot_uart_en[OMNISCOPE_PLOT_UART_CHANNELS]
+    __attribute__((aligned(4)));
 
 /**
  * @brief CCITT CRC16，覆盖 type 到最后一个 f32。
@@ -152,8 +156,8 @@ void omniscope_plot_uart_stage(uint8_t id, uint32_t ts_us, float value)
         return;
     }
     s_ops->enter();
-    if (omniscope_plot_uart_tx == 0) {
-        s_mask = 0;
+    if (omniscope_plot_uart_en[id] == 0) {
+        s_mask = (uint16_t)(s_mask & (uint16_t)~(1U << id));
         s_ops->leave();
         return;
     }
