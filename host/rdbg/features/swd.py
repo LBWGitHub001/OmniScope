@@ -76,6 +76,7 @@ class SwdFeature(Feature):
         self.link = SwdLink(self.meter)
         self.sampler = Sampler(self, self.link, self.meter)
         self._omsu = OmsuDecoder()
+        self._uart_plot_names: Dict[int, str] = {}
         self._plot_batch_channels: Dict[int, str] = {}
         self._plot_batch_points: List[list] = []
         self._plot_batch_mono = 0.0
@@ -169,15 +170,20 @@ class SwdFeature(Feature):
             self._flush_plot_batch()
 
     def _on_uart_bytes(self, chunk: bytes) -> None:
-        """串口字节只认 OMSU+CRC；只发 SWD 对照表里的 id。
+        """串口字节只认 OMSU+CRC；名字用 SWD 对照表。
 
         合批满 16ms 会 ``publish``，而 ``publish`` 还要拿 ``_swd_lock``。
-        无 id / CRC 错 / JustFloat 当干扰丢掉。对照表未就绪则整段丢。
+        无 id / CRC 错当干扰丢掉。对照表本拍为空时沿用上次 SWD 读到的
+        id→名字，避免 UART 已经在流、SWD 表还没灌上就把解开的帧扔掉。
         """
         with self._swd_lock:
             if self.plot_source != "uart":
                 return
             names = self.sampler.plot_name_map()
+            if names:
+                self._uart_plot_names = names
+            else:
+                names = self._uart_plot_names
         omsu_frames = self._omsu.feed(chunk)
         if not names:
             return
@@ -275,6 +281,7 @@ class SwdFeature(Feature):
                     self._flush_plot_batch()
                     self.plot_source = source
                     self._omsu.reset()
+                    self._uart_plot_names = {}
         self.publish({"type": "state", **self.snapshot()})
 
     def add_symbol(self, name: str) -> None:

@@ -57,36 +57,44 @@ class OmsuDecoder:
         return out
 
     def _pop_frame(self) -> Optional[dict]:
+        """切出下一帧。
+
+        头/CRC 不对只丢掉魔数的第一字节再扫，不能 ``return None``：
+        ``feed`` 把 None 当成「字节不够」，会把同一次读到的后续完好帧留到下次。
+        串口从帧中段进、或中间夹了一段坏数据时，整段 OMSU 就都被当成没解开。
+        只有长度不够才返回 None。
+        """
         buf = self._buf
-        idx = buf.find(OMSU_MAGIC)
-        if idx < 0:
-            if len(buf) >= 3:
-                del buf[:-3]
-            return None
-        if idx > 0:
-            del buf[:idx]
-        if len(buf) < OMSU_HEADER:
-            return None
-        typ = buf[4]
-        n = buf[5]
-        if typ != OMSU_TYPE_SAMPLES or n == 0 or n > OMSU_MAX_CH:
-            del buf[0]
-            return None
-        need = OMSU_HEADER + n * 5 + OMSU_CRC_SIZE
-        if len(buf) < need:
-            return None
-        payload = bytes(buf[4 : need - OMSU_CRC_SIZE])
-        got = struct.unpack_from("<H", buf, need - OMSU_CRC_SIZE)[0]
-        if crc16_ccitt(payload) != got:
-            del buf[0]
-            return None
-        points = []
-        off = OMSU_HEADER
-        for _ in range(n):
-            ch = buf[off]
-            val = struct.unpack_from("<f", buf, off + 1)[0]
-            if ch < OMSU_MAX_CH:
-                points.append((ch, 0, val))
-            off += 5
-        del buf[:need]
-        return {"points": points}
+        while True:
+            idx = buf.find(OMSU_MAGIC)
+            if idx < 0:
+                if len(buf) >= 3:
+                    del buf[:-3]
+                return None
+            if idx > 0:
+                del buf[:idx]
+            if len(buf) < OMSU_HEADER:
+                return None
+            typ = buf[4]
+            n = buf[5]
+            if typ != OMSU_TYPE_SAMPLES or n == 0 or n > OMSU_MAX_CH:
+                del buf[0]
+                continue
+            need = OMSU_HEADER + n * 5 + OMSU_CRC_SIZE
+            if len(buf) < need:
+                return None
+            payload = bytes(buf[4 : need - OMSU_CRC_SIZE])
+            got = struct.unpack_from("<H", buf, need - OMSU_CRC_SIZE)[0]
+            if crc16_ccitt(payload) != got:
+                del buf[0]
+                continue
+            points = []
+            off = OMSU_HEADER
+            for _ in range(n):
+                ch = buf[off]
+                val = struct.unpack_from("<f", buf, off + 1)[0]
+                if ch < OMSU_MAX_CH:
+                    points.append((ch, 0, val))
+                off += 5
+            del buf[:need]
+            return {"points": points}

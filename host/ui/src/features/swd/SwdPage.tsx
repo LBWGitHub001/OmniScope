@@ -352,6 +352,10 @@ export function SwdPage() {
       Object.entries(plotChNames).forEach(([key, value]) => {
         if (value) swdNames[Number(key)] = value;
       });
+      /* 事件自带的 id→名字是 Host 解 OMSU 时用的表，优先于本页快照。 */
+      Object.entries(plot.channels || {}).forEach(([key, value]) => {
+        if (value) swdNames[Number(key)] = value;
+      });
       if (typeof plot.dropped === "number") setPlotDropped(plot.dropped);
       if (!isPaused && Array.isArray(plot.points)) {
         const now = Date.now() / 1000;
