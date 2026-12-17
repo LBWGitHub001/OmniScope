@@ -322,7 +322,7 @@ export function ChartPanel({
         if (name) idByName[name] = Number(id);
       });
       Object.keys(plotHistoryRef.current).forEach((name) => {
-        if (!visible.has(name) || plotted[name] === false) return;
+        if (!visible.has(name) || plotted[name] !== true) return;
         const history = plotHistoryRef.current[name] || [];
         if (history.length === 0) return;
         const inView: { x: number; y: number }[] = [];
@@ -383,7 +383,7 @@ export function ChartPanel({
         const tRel = xScale.getValueForPixel(mouseX.current);
         const rows: HudRow[] = [];
         Object.entries(channelsRef.current).forEach(([id, name]) => {
-          if (!name || !visible.has(name) || plotted[name] === false) return;
+          if (!name || !visible.has(name) || plotted[name] !== true) return;
           const history = plotHistoryRef.current[name] || [];
           const sample = nearestSample(history, t0 + tRel);
           rows.push({

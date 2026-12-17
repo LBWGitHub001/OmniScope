@@ -35,6 +35,7 @@ from .proto import (
 
 SYM_PLOT = "g_omniscope_plot"
 SYM_WATCH = "g_omniscope_watch"
+SYM_UART_EN = "omniscope_plot_uart_en"
 
 MAX_ARRAY_BYTES = 256 * 1024
 PLOT_MAX_BATCH = 256
@@ -51,6 +52,7 @@ class Sampler:
         self.meter = meter
         self.plot_addr: Optional[int] = None
         self.watch_addr: Optional[int] = None
+        self.uart_en_addr: Optional[int] = None
         self.plot_ok = False
         self.watch_ok = False
         self.plot_channels: List[dict] = []
@@ -173,8 +175,12 @@ class Sampler:
             stop_event.wait(0.5)
 
     def _resolve_well_known(self, elf: Path) -> None:
-        addrs = {"plot": None, "watch": None}
-        for key, sym in (("plot", SYM_PLOT), ("watch", SYM_WATCH)):
+        addrs = {"plot": None, "watch": None, "uart_en": None}
+        for key, sym in (
+            ("plot", SYM_PLOT),
+            ("watch", SYM_WATCH),
+            ("uart_en", SYM_UART_EN),
+        ):
             try:
                 addr, _size = resolve_symbol(elf, sym)
                 addrs[key] = addr
@@ -183,6 +189,7 @@ class Sampler:
         with self.owner._swd_lock:
             self.plot_addr = addrs["plot"]
             self.watch_addr = addrs["watch"]
+            self.uart_en_addr = addrs["uart_en"]
             self.plot_ok = False
             self.watch_ok = False
             self.plot_channels = []
@@ -190,6 +197,8 @@ class Sampler:
             self.plot_dropped = 0
             self.watch_table = None
             self.array_fetch = None
+        if addrs["uart_en"] is not None:
+            self.clear_uart_en()
 
     def _probe_omniscope(self) -> None:
         """校验魔数并加载通道/表项，失败则下次再试。
@@ -318,6 +327,22 @@ class Sampler:
             for channel in self.plot_channels
             if channel["active"] and channel["name"]
         }
+
+    def write_uart_en(self, channel: int, enable: bool) -> None:
+        """把 MCU ``omniscope_plot_uart_en[channel]`` 写成 0/1。
+
+        Host 勾选通道时调用，不进 Watch。关某一路只挡串口。
+
+        @param channel: 与 ``plot.channels[]`` 相同的下标。
+        @param enable: 真则该路开始组 OMSU。
+        """
+        addr = self.uart_en_addr + channel
+        self.link.write(addr, b"\x01" if enable else b"\x00")
+
+    def clear_uart_en(self) -> None:
+        """16 路全部关掉。切回 SWD FIFO 或断开串口时调用。"""
+        for i in range(PLOT_MAX_CHANNELS // 4):
+            self.link.mww(self.uart_en_addr + 4 * i, 0, "u32")
 
     def _tick_plot(self) -> None:
         """Plot 吃 Watch 预留之外的剩余带宽。数据源为 uart 时不排空 FIFO。"""
