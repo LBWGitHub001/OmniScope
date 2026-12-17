@@ -11,21 +11,6 @@ import time
 from pathlib import Path
 from typing import Dict, List, Optional
 
-# #region agent log
-def _agent_dbg(hypothesis_id: str, location: str, message: str, data: dict) -> None:
-    rec = {
-        "sessionId": "b95436",
-        "runId": "pre",
-        "hypothesisId": hypothesis_id,
-        "location": location,
-        "message": message,
-        "data": data,
-        "timestamp": int(time.time() * 1000),
-    }
-    with open("/home/lbw/Project/RM2027/test_gimbal/.cursor/debug-b95436.log", "a", encoding="utf-8") as logf:
-        logf.write(json.dumps(rec, ensure_ascii=False) + "\n")
-# #endregion
-
 from ..http.sse import SSEQueue, write_sse
 from ..swd.bandwidth import BandwidthMeter
 from ..swd.client import (
@@ -92,7 +77,6 @@ class SwdFeature(Feature):
         self.sampler = Sampler(self, self.link, self.meter)
         self._omsu = OmsuDecoder()
         self._uart_plot_names: Dict[int, str] = {}
-        self._dbg_uart_n = 0
         self._plot_batch_channels: Dict[int, str] = {}
         self._plot_batch_points: List[list] = []
         self._plot_batch_mono = 0.0
@@ -195,13 +179,6 @@ class SwdFeature(Feature):
         """
         with self._swd_lock:
             if self.plot_source != "uart":
-                # #region agent log
-                self._dbg_uart_n += 1
-                if self._dbg_uart_n <= 8 or self._dbg_uart_n % 80 == 0:
-                    _agent_dbg("E", "swd.py:_on_uart_bytes", "drop_not_uart", {
-                        "plot_source": self.plot_source, "nchunk": len(chunk), "n": self._dbg_uart_n,
-                    })
-                # #endregion
                 return
             names = self.sampler.plot_name_map()
             if names:
@@ -209,24 +186,6 @@ class SwdFeature(Feature):
             else:
                 names = self._uart_plot_names
         omsu_frames = self._omsu.feed(chunk)
-        # #region agent log
-        self._dbg_uart_n += 1
-        queued = 0
-        if names:
-            for frame in omsu_frames:
-                queued += sum(1 for ch, _ts, _val in frame["points"] if names.get(ch))
-        if self._dbg_uart_n <= 12 or self._dbg_uart_n % 40 == 0:
-            _agent_dbg("C", "swd.py:_on_uart_bytes", "uart_rx", {
-                "n": self._dbg_uart_n,
-                "nchunk": len(chunk),
-                "magic": chunk.find(b"OMSU") >= 0,
-                "nframes": len(omsu_frames),
-                "nnames": len(names),
-                "names": list(names.values())[:8],
-                "queued": queued,
-                "serial_open": self.serial.status().get("open"),
-            })
-        # #endregion
         if not names:
             return
         rx_ts = int(time.time() * 1e6)
@@ -595,14 +554,6 @@ class SwdFeature(Feature):
         table = self.sampler.watch_table or {}
         entry = next((e for e in table.get("entries", []) if e["name"] == name), None)
         if entry is None:
-            # #region agent log
-            _agent_dbg("A", "swd.py:_handle_watch_write", "entry_missing", {
-                "name": name,
-                "value": value,
-                "entries": [e.get("name") for e in table.get("entries", [])],
-                "watch_ok": self.sampler.watch_ok,
-            })
-            # #endregion
             send_json(handler, {"ok": False, "error": f"未找到监视项 {name}"}, code=404)
             return
         # Permission gate: only RW parameter scalars may be written.
@@ -618,30 +569,13 @@ class SwdFeature(Feature):
             v = round(v / vstep) * vstep
 
         if not self.link.connected():
-            # #region agent log
-            _agent_dbg("B", "swd.py:_handle_watch_write", "swd_disconnected", {
-                "name": name, "v": v,
-            })
-            # #endregion
             send_json(handler, {"ok": False, "error": "OpenOCD SWD 未连接"}, code=503)
             return
 
         try:
             data = encode_scalar(entry["elem_type"], v)
             self.link.write(entry["ptr"], data)
-            # #region agent log
-            _agent_dbg("B", "swd.py:_handle_watch_write", "write_ok", {
-                "name": name, "v": v, "ptr": entry.get("ptr"),
-                "elem_type": entry.get("elem_type"), "nbytes": len(data),
-                "hex": data.hex(),
-            })
-            # #endregion
         except Exception as exc:
-            # #region agent log
-            _agent_dbg("B", "swd.py:_handle_watch_write", "write_fail", {
-                "name": name, "v": v, "error": str(exc),
-            })
-            # #endregion
             send_json(handler, {"ok": False, "error": str(exc)}, code=500)
             return
 
@@ -661,31 +595,11 @@ class SwdFeature(Feature):
         try:
             if body.get("clear"):
                 self.sampler.clear_uart_en()
-                # #region agent log
-                _agent_dbg("D", "swd.py:_handle_plot_uart_en", "clear", {
-                    "uart_en_addr": self.sampler.uart_en_addr,
-                })
-                # #endregion
                 send_json(handler, {"ok": True, "clear": True})
                 return
             channel = int(body["channel"])
             enable = bool(body["enable"])
             self.sampler.write_uart_en(channel, enable)
-            # #region agent log
-            _agent_dbg("D", "swd.py:_handle_plot_uart_en", "write", {
-                "channel": channel,
-                "name": body.get("name"),
-                "enable": enable,
-                "uart_en_addr": self.sampler.uart_en_addr,
-                "byte_addr": (self.sampler.uart_en_addr or 0) + channel,
-            })
-            # #endregion
             send_json(handler, {"ok": True, "channel": channel, "enable": enable})
         except Exception as exc:
-            # #region agent log
-            _agent_dbg("D", "swd.py:_handle_plot_uart_en", "fail", {
-                "body": body, "error": str(exc),
-                "uart_en_addr": self.sampler.uart_en_addr,
-            })
-            # #endregion
             send_json(handler, {"ok": False, "error": str(exc)}, code=500)

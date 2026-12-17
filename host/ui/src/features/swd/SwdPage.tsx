@@ -22,24 +22,6 @@ import "./swd.css";
 
 const BAUD_RATES = [9600, 19200, 38400, 57600, 115200, 230400, 460800, 921600];
 
-// #region agent log
-function agentDbg(hypothesisId: string, location: string, message: string, data: Record<string, unknown>) {
-  fetch("http://127.0.0.1:7571/ingest/e717f18b-6d21-4ee2-b692-4cc941a33e94", {
-    method: "POST",
-    headers: { "Content-Type": "application/json", "X-Debug-Session-Id": "b95436" },
-    body: JSON.stringify({
-      sessionId: "b95436",
-      runId: "pre",
-      hypothesisId,
-      location,
-      message,
-      data,
-      timestamp: Date.now(),
-    }),
-  }).catch(() => {});
-}
-// #endregion
-
 function OscilloscopeSettings({
   channels,
   plotted,
@@ -93,14 +75,6 @@ function OscilloscopeSettings({
 }) {
   const [expanded, setExpanded] = useState(true);
   const entries = Object.entries(channels).filter(([, name]) => name);
-  // #region agent log
-  useEffect(() => {
-    agentDbg("A", "SwdPage.tsx:channels", "plot_channel_checks", {
-      names: entries.map(([, name]) => name),
-      checked: entries.map(([, name]) => plotted[name] === true),
-    });
-  }, [entries.map(([, name]) => name).join(","), JSON.stringify(plotted)]);
-  // #endregion
   return (
     <aside className="swd-scope-settings">
       <div className="swd-settings-heading">
@@ -515,40 +489,10 @@ export function SwdPage() {
   };
 
   const writeParam = async (entry: WatchEntry, rawValue: number) => {
-    // #region agent log
-    fetch("http://127.0.0.1:7571/ingest/e717f18b-6d21-4ee2-b692-4cc941a33e94", {
-      method: "POST",
-      headers: { "Content-Type": "application/json", "X-Debug-Session-Id": "b95436" },
-      body: JSON.stringify({
-        sessionId: "b95436",
-        runId: "pre",
-        hypothesisId: "B",
-        location: "SwdPage.tsx:writeParam",
-        message: "watch_write_request",
-        data: { name: entry.name, rawValue },
-        timestamp: Date.now(),
-      }),
-    }).catch(() => {});
-    // #endregion
     const res = await postJson<{ ok: boolean; value?: number; error?: string }>(`${base}/watch/write`, {
       name: entry.name,
       value: rawValue,
     });
-    // #region agent log
-    fetch("http://127.0.0.1:7571/ingest/e717f18b-6d21-4ee2-b692-4cc941a33e94", {
-      method: "POST",
-      headers: { "Content-Type": "application/json", "X-Debug-Session-Id": "b95436" },
-      body: JSON.stringify({
-        sessionId: "b95436",
-        runId: "pre",
-        hypothesisId: "B",
-        location: "SwdPage.tsx:writeParam",
-        message: "watch_write_response",
-        data: { name: entry.name, rawValue, ok: res.ok, value: res.value, error: res.error },
-        timestamp: Date.now(),
-      }),
-    }).catch(() => {});
-    // #endregion
     if (!res.ok) throw new Error(res.error || "写入失败");
     setParamStatus((prev) => ({ ...prev, [entry.name]: "ok" }));
     if (typeof res.value === "number") {
@@ -582,19 +526,10 @@ export function SwdPage() {
           onToggle={(index, name, enabled) => {
             setPlotPlotted((prev) => ({ ...prev, [name]: enabled }));
             if (plotSource !== "uart") return;
-            // #region agent log
-            agentDbg("D", "SwdPage.tsx:onToggle", "uart_en", { index, name, enabled });
-            // #endregion
-            postJson<{ ok: boolean; error?: string }>(`${base}/plot/uart_en`, {
+            postJson(`${base}/plot/uart_en`, {
               channel: index,
               name,
               enable: enabled,
-            }).then((res) => {
-              // #region agent log
-              agentDbg("D", "SwdPage.tsx:onToggle", "uart_en_res", {
-                index, name, enabled, ok: res.ok, error: res.error,
-              });
-              // #endregion
             });
           }}
           rateLimitInput={rateLimitInput}
