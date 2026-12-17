@@ -21,6 +21,7 @@ import type {
 import "./swd.css";
 
 const BAUD_RATES = [9600, 19200, 38400, 57600, 115200, 230400, 460800, 921600];
+const UART_TX_WATCH = "plot.uart_tx";
 
 function OscilloscopeSettings({
   channels,
@@ -47,6 +48,9 @@ function OscilloscopeSettings({
   onSerialBaudChange,
   onSerialToggle,
   onRefreshPorts,
+  uartTxOn,
+  uartTxAvailable,
+  onUartTxChange,
 }: {
   channels: Record<number, string>;
   plotted: Record<string, boolean>;
@@ -72,6 +76,9 @@ function OscilloscopeSettings({
   onSerialBaudChange: (value: number) => void;
   onSerialToggle: () => void;
   onRefreshPorts: () => void;
+  uartTxOn: boolean;
+  uartTxAvailable: boolean;
+  onUartTxChange: (enabled: boolean) => void;
 }) {
   const [expanded, setExpanded] = useState(true);
   const entries = Object.entries(channels).filter(([, name]) => name);
@@ -136,6 +143,15 @@ function OscilloscopeSettings({
             <button type="button" className={serialOpen ? "ghost" : "primary"} onClick={onSerialToggle}>
               {serialOpen ? "断开串口" : "打开串口"}
             </button>
+            <label className="swd-settings-channel">
+              <input
+                type="checkbox"
+                checked={uartTxOn}
+                disabled={!uartTxAvailable}
+                onChange={(event) => onUartTxChange(event.target.checked)}
+              />
+              <span>串口发送</span>
+            </label>
           </>
         )}
         <label className="swd-field-label">速率限制 (B/s)</label>
@@ -546,6 +562,14 @@ export function SwdPage() {
           onSerialBaudChange={setSerialBaud}
           onSerialToggle={toggleSerial}
           onRefreshPorts={fetchSerialPorts}
+          uartTxOn={Number(watchValues[UART_TX_WATCH]?.value) !== 0}
+          uartTxAvailable={Boolean(
+            snap?.omniscope?.watch_ok && watchEntries.some((entry) => entry.name === UART_TX_WATCH)
+          )}
+          onUartTxChange={(enabled) => {
+            const entry = watchEntries.find((item) => item.name === UART_TX_WATCH)!;
+            writeParam(entry, enabled ? 1 : 0);
+          }}
         />
         <ChartPanel
           channels={displayNames}

@@ -26,6 +26,8 @@ static uint8_t s_count;
 static uint8_t s_scratch[OMSU_MAX_FRAME];
 static uint8_t s_sending;
 
+volatile uint8_t omniscope_plot_uart_tx;
+
 /**
  * @brief CCITT CRC16，覆盖 type 到最后一个 f32。
  * @param data 待校验字节。
@@ -150,6 +152,11 @@ void omniscope_plot_uart_stage(uint8_t id, uint32_t ts_us, float value)
         return;
     }
     s_ops->enter();
+    if (omniscope_plot_uart_tx == 0) {
+        s_mask = 0;
+        s_ops->leave();
+        return;
+    }
     if (s_mask & (uint16_t)(1U << id)) {
         enqueue_mask();
     }
