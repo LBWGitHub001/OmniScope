@@ -13,6 +13,7 @@
 
 #include <chrono>
 #include <cstdint>
+#include <functional>
 
 #include "omniscope/logger.hpp"
 #include "omniscope/remote_logger.hpp"
@@ -194,6 +195,18 @@ inline void plot_image(const cv::Mat & img, const nlohmann::json & meta = {})
 inline bool poll_json(nlohmann::json & data)
 {
   return RemoteLogger::instance().poll_json(data);
+}
+
+/// 注册上位机 type=json 下行回调（控制线程、锁外、异常保护）
+inline void set_json_callback(std::function<void(const nlohmann::json &)> cb)
+{
+  RemoteLogger::instance().set_json_callback(std::move(cb));
+}
+
+/// 设置远程 UDP JPEG 画质上限（不影响本地 .rlog）
+inline void apply_tx_cap(int max_width, int max_quality, int max_fps, int max_level = -1)
+{
+  RemoteLogger::instance().apply_tx_cap(max_width, max_quality, max_fps, max_level);
 }
 
 }  // namespace omniscope

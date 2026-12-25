@@ -34,9 +34,9 @@
 
 | 调用 | 通路 |
 |---|---|
-| `plot` / `log` | 本地异步 `.rlog` 落盘 + 局域网 UDP 单播（队首中继） |
-| `plot_image` | 自动限频/丢帧入选 → JPEG 压缩 → 本地 `.rlog`；仅当 Host 订阅时 UDP 分片发送 |
-| `init(enable_remote=true)` | 自动 Beacon 广播（`beacon_port`，默认 15999），Host 门户自动发现本节点 |
+| `plot` / `log` | 本地异步 `.rlog` 落盘优先（disk-first）+ 局域网非阻塞 UDP 单播（队首中继） |
+| `plot_image` | 按 `meta.name` 相位锁帧率 → 本地 `.rlog` 保持配置参数；仅当有队首且 Host 订阅时按自适应档位双路编码并经非阻塞 UDP 分片发送 |
+| `init(enable_remote=true)` | 自动 Beacon 广播（含可选 `feature` 字段，`beacon_port` 默认 15999），Host 门户自动发现本节点 |
 
 ### 1.2 `Marker` — ROS 2 兼容 3D 标记体系
 
@@ -101,13 +101,13 @@ void omniscope::init(const std::string & config_path);   // YAML 配置文件
 | `enable_remote` | `bool` | `true` | 启用局域网远程上报（Beacon + UDP） |
 | `enable_local` | `bool` | `true` | 启用本地 `.rlog` 异步落盘 |
 | `log_dir` | `std::string` | `"./logs"` | 本地日志目录 |
-| `var_buffer_size` | `size_t` | `1024` | 变量（波形/日志）异步队列长度 |
-| `img_buffer_size` | `size_t` | `10` | 图像帧异步队列长度 |
-| `img_width` | `int` | `640` | 图像推流缩放宽度（等比） |
-| `img_quality` | `int` | `50` | JPEG 压缩质量（0~100） |
-| `heartbeat_interval_ms` | `uint32_t` | `0` | 心跳间隔（0 = 关闭） |
+| `var_buffer_size` | `size_t` | `1024` | 变量（波形/日志）异步队列长度（满时优先保留 WARN/ERROR） |
+| `img_buffer_size` | `size_t` | `10` | YAML 兼容保留字段；图像侧实际使用每路深度 1 邮箱 |
+| `img_width` | `int` | `640` | 本地 `.rlog` 与远程 level 0 图像推流缩放宽度（等比） |
+| `img_quality` | `int` | `50` | 本地 `.rlog` 与远程 level 0 JPEG 压缩质量（0~100） |
+| `heartbeat_interval_ms` | `uint32_t` | `500` | 心跳间隔（0 = 关闭） |
 | `sender_name` | `std::string` | `""` | 节点身份名，Host 车辆卡片显示名 |
-| `app` | `std::string` | `"normal"` | Beacon 身份：`normal` 普通调试 / `calibrate` 标定程序（Host 据此开对应页面） |
+| `app` | `std::string` | `"normal"` | Beacon 身份：`normal` 普通调试 / `calibrate` 标定程序 / `tfviz` TF Viz（自动映射 `feature`） |
 | `beacon_interval_ms` | `uint32_t` | `1000` | Beacon 广播周期 |
 | `head_timeout_ms` | `uint32_t` | `2000` | 队首中继超时 |
 
@@ -405,6 +405,27 @@ bool omniscope::poll_json(nlohmann::json & data);
 非阻塞轮询 Host 网页下发的通用 JSON 控制命令。
 
 **Returns** — `true` 表示取到一条命令并写入 `data`；`false` 表示队列为空。
+
+---
+
+#### `omniscope::set_json_callback`
+
+```cpp
+void omniscope::set_json_callback(std::function<void(const nlohmann::json &)> cb);
+```
+
+注册 Host 下行 `type=json` 命令回调（在控制线程、锁外、带异常保护调用；传入空 `std::function` 取消）。与 `poll_json` 可并存。
+
+---
+
+#### `omniscope::apply_tx_cap` / `RemoteLogger::tx_level`
+
+```cpp
+void omniscope::apply_tx_cap(int max_width, int max_quality, int max_fps, int max_level = -1);
+int RemoteLogger::tx_level() const;
+```
+
+设置远程 UDP JPEG 上限（仅影响 UDP 与自适应档位 `0..3`，不影响本地 `.rlog`）；`max_level >= 0` 表示至少降到该档。Host 亦可经 `img_subscribe` 的 `max_*` 字段或 `type=json` 的 `{"cmd":"set_img_tx", ...}` 下发上限；多台 Host 的上限取最严交集。引擎约 1Hz 通过 `plot` 上报 `img_tx_fps` 与 `img_tx_level`。
 
 ---
 

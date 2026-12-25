@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <cstdio>
 #include <cstring>
+#include <exception>
 
 namespace omniscope
 {
@@ -17,14 +18,8 @@ namespace logger
 bool ControlPlane::start()
 {
   stop();
-  has_head_ = false;
   {
     std::lock_guard<std::mutex> lock(mtx_);
-    queue_.clear();
-    calib_cmds_.clear();
-    inbound_json_.clear();
-    img_subs_.clear();
-    img_union_.clear();
     head_addr_ = sockaddr_in{};
     head_addr_.sin_family = AF_INET;
   }
@@ -50,14 +45,22 @@ bool ControlPlane::start()
 
 void ControlPlane::stop()
 {
-  has_head_ = false;
+  has_head_.store(false);
   {
     std::lock_guard<std::mutex> lock(mtx_);
+    head_id_.clear();
     queue_.clear();
     calib_cmds_.clear();
     inbound_json_.clear();
+    json_handler_ = nullptr;
     img_subs_.clear();
     img_union_.clear();
+    img_tx_caps_.clear();
+    manual_tx_cap_ = {};
+    effective_tx_cap_ = {};
+    head_addr_ = sockaddr_in{};
+    head_addr_.sin_family = AF_INET;
+    last_alive_ = {};
   }
   beacon_.close();
   ctrl_.close();
@@ -65,18 +68,26 @@ void ControlPlane::stop()
 
 bool ControlPlane::send_to_head(const void * data, size_t len)
 {
-  if (!has_head_ || !ctrl_.valid()) return false;
-  std::lock_guard<std::mutex> lock(mtx_);
-  if (!has_head_) return false;
-  return ctrl_.sendto(data, len, head_addr_);
+  if (!has_head_.load() || !ctrl_.valid()) return false;
+  sockaddr_in dest{};
+  {
+    std::lock_guard<std::mutex> lock(mtx_);
+    if (!has_head_.load()) return false;
+    dest = head_addr_;
+  }
+  return ctrl_.sendto(data, len, dest);
 }
 
 bool ControlPlane::send_to_head(const struct iovec * iov, int iovcnt)
 {
-  if (!has_head_ || !ctrl_.valid()) return false;
-  std::lock_guard<std::mutex> lock(mtx_);
-  if (!has_head_) return false;
-  return ctrl_.sendmsg(iov, iovcnt, head_addr_);
+  if (!has_head_.load() || !ctrl_.valid()) return false;
+  sockaddr_in dest{};
+  {
+    std::lock_guard<std::mutex> lock(mtx_);
+    if (!has_head_.load()) return false;
+    dest = head_addr_;
+  }
+  return ctrl_.sendmsg(iov, iovcnt, dest);
 }
 
 bool ControlPlane::image_subscribed(const std::string & stream) const
@@ -91,10 +102,25 @@ bool ControlPlane::any_image_subscribed() const
   return !img_union_.empty();
 }
 
+TxCap ControlPlane::host_tx_cap() const
+{
+  std::lock_guard<std::mutex> lock(mtx_);
+  return effective_tx_cap_;
+}
+
+void ControlPlane::set_manual_tx_cap(const TxCap & cap)
+{
+  std::lock_guard<std::mutex> lock(mtx_);
+  manual_tx_cap_ = cap;
+  rebuild_tx_cap_locked();
+}
+
 void ControlPlane::clear_img_sub_locked(const std::string & host_id)
 {
   img_subs_.erase(host_id);
+  img_tx_caps_.erase(host_id);
   rebuild_img_union_locked();
+  rebuild_tx_cap_locked();
 }
 
 void ControlPlane::rebuild_img_union_locked()
@@ -103,6 +129,15 @@ void ControlPlane::rebuild_img_union_locked()
   for (const auto & kv : img_subs_) {
     for (const auto & s : kv.second) img_union_.insert(s);
   }
+}
+
+void ControlPlane::rebuild_tx_cap_locked()
+{
+  TxCap merged = manual_tx_cap_;
+  for (const auto & kv : img_tx_caps_) {
+    merged = merge_caps(merged, kv.second);
+  }
+  effective_tx_cap_ = merged;
 }
 
 void ControlPlane::send_json(in_addr ip, uint16_t port, const nlohmann::json & j)
@@ -117,7 +152,11 @@ nlohmann::json ControlPlane::make_beacon() const
   j["v"] = 1;
   j["type"] = "beacon";
   j["name"] = sender_name;
-  j["app"] = app.empty() ? "normal" : app;
+  const std::string app_s = app.empty() ? "normal" : app;
+  j["app"] = app_s;
+  // 可选：门户直接按 feature 开页（watch / calibrate / tfviz）；缺省由 host 从 app 映射
+  if (app_s == "calibrate" || app_s == "tfviz") j["feature"] = app_s;
+  else if (app_s == "normal") j["feature"] = "watch";
   j["ip"] = local_ipv4();
   j["control"] = control_port;
   j["ts"] = now_ns();
@@ -159,20 +198,26 @@ HostSlot * ControlPlane::find_locked(const std::string & id)
   return &(*it);
 }
 
-void ControlPlane::apply_head_locked()
+void ControlPlane::apply_head_locked(bool refresh_alive)
 {
   if (queue_.empty()) {
-    has_head_ = false;
+    has_head_.store(false);
+    head_id_.clear();
     head_addr_ = sockaddr_in{};
     head_addr_.sin_family = AF_INET;
+    last_alive_ = {};
     return;
   }
   const auto & h = queue_.front();
+  const bool changed = (!has_head_.load() || head_id_ != h.host_id);
   head_addr_.sin_family = AF_INET;
   head_addr_.sin_addr = h.ip;
   head_addr_.sin_port = htons(h.data_port);
-  has_head_ = true;
-  last_alive_ = std::chrono::steady_clock::now();
+  head_id_ = h.host_id;
+  has_head_.store(true);
+  if (changed || refresh_alive) {
+    last_alive_ = std::chrono::steady_clock::now();
+  }
 }
 
 void ControlPlane::notify_head_change(const HostSlot & head,
@@ -222,7 +267,7 @@ void ControlPlane::drop_head(const char * why)
       new_head = queue_.front();
       rest.assign(queue_.begin() + 1, queue_.end());
     }
-    apply_head_locked();
+    apply_head_locked(false);
   }
   if (has_new) {
     std::fprintf(stderr, "[RemoteLogger] new head '%s' -> %s:%u\n",
@@ -263,6 +308,7 @@ void ControlPlane::poll_ctrl()
       icmp_n = 0;
       continue;
     }
+    if (n == 0) continue;
     if (errno == EINTR) continue;
     if (errno == ECONNREFUSED || errno == ECONNRESET) {
       if (++icmp_n > 64) break;
@@ -297,164 +343,83 @@ void ControlPlane::poll()
 
 void ControlPlane::handle(const char * buf, size_t n, const sockaddr_in & from)
 {
-  nlohmann::json msg;
   try {
-    msg = nlohmann::json::parse(buf, buf + n);
-  } catch (...) {
-    return;
-  }
-  const auto type = msg.value("type", "");
-  const auto host_id = msg.value("host_id", "");
+    nlohmann::json msg = nlohmann::json::parse(buf, buf + n);
+    if (!msg.is_object()) return;
+    const auto type = msg.value("type", "");
+    const auto host_id = msg.value("host_id", "");
 
-  if (type == "who") {
-    send_beacon_to(from);
-    return;
-  }
-
-  if (type == "register") {
-    uint16_t data_port = msg.value("data_port", 0);
-    uint16_t peer_port = msg.value("peer_port", 0);
-    if (host_id.empty() || data_port == 0 || peer_port == 0) {
-      nlohmann::json err = {{"v", 1},
-                            {"type", "register_ack"},
-                            {"status", "error"},
-                            {"message", "host_id/data_port/peer_port required"}};
-      send_json(from.sin_addr, peer_port ? peer_port : ntohs(from.sin_port), err);
+    if (type == "who") {
+      send_beacon_to(from);
       return;
     }
 
-    bool is_head = false;
-    nlohmann::json ids;
-    HostSlot head_copy;
-    {
-      std::lock_guard<std::mutex> lock(mtx_);
-      auto * existing = find_locked(host_id);
-      if (existing) {
-        existing->name = msg.value("name", existing->name);
-        existing->ip = from.sin_addr;
-        existing->data_port = data_port;
-        existing->peer_port = peer_port;
-      } else {
-        if (queue_.size() >= kMaxHosts) {
-          nlohmann::json err = {{"v", 1},
-                                {"type", "register_ack"},
-                                {"status", "error"},
-                                {"message", "host queue full"}};
-          send_json(from.sin_addr, peer_port, err);
-          return;
-        }
-        HostSlot slot;
-        slot.host_id = host_id;
-        slot.name = msg.value("name", "");
-        slot.ip = from.sin_addr;
-        slot.data_port = data_port;
-        slot.peer_port = peer_port;
-        queue_.push_back(std::move(slot));
-        std::fprintf(stderr, "[RemoteLogger] host '%s' queued (%zu)\n",
-                     host_id.c_str(), queue_.size());
-      }
-      apply_head_locked();
-      is_head = !queue_.empty() && queue_.front().host_id == host_id;
-      ids = queue_ids_locked();
-      if (!queue_.empty()) head_copy = queue_.front();
-    }
-
-    nlohmann::json ack;
-    ack["v"] = 1;
-    ack["type"] = "register_ack";
-    ack["status"] = "ok";
-    ack["robot"] = sender_name;
-    ack["queue"] = ids;
-    if (is_head) {
-      ack["role"] = "head";
-    } else {
-      ack["role"] = "follower";
-      ack["head"] = {
-        {"host_id", head_copy.host_id},
-        {"ip", ip_string(head_copy.ip)},
-        {"peer_port", head_copy.peer_port},
-        {"data_port", head_copy.data_port},
-      };
-    }
-    send_json(from.sin_addr, peer_port, ack);
-    return;
-  }
-
-  if (type == "deregister") {
-    bool was_head = false;
-    HostSlot new_head;
-    std::vector<HostSlot> rest;
-    bool has_new = false;
-    {
-      std::lock_guard<std::mutex> lock(mtx_);
-      auto * existing = find_locked(host_id);
-      if (!existing) {
-        nlohmann::json ack = {{"v", 1}, {"type", "deregister_ack"}, {"status", "ok"}};
-        uint16_t port = msg.value("peer_port", ntohs(from.sin_port));
-        send_json(from.sin_addr, port, ack);
+    if (type == "register") {
+      uint16_t data_port = msg.value("data_port", 0);
+      uint16_t peer_port = msg.value("peer_port", 0);
+      if (host_id.empty() || data_port == 0 || peer_port == 0) {
+        nlohmann::json err = {{"v", 1},
+                              {"type", "register_ack"},
+                              {"status", "error"},
+                              {"message", "host_id/data_port/peer_port required"}};
+        send_json(from.sin_addr, peer_port ? peer_port : ntohs(from.sin_port), err);
         return;
       }
-      was_head = queue_.front().host_id == host_id;
-      uint16_t reply_port = existing->peer_port;
-      queue_.erase(std::remove_if(queue_.begin(), queue_.end(),
-                                  [&](const HostSlot & h) { return h.host_id == host_id; }),
-                   queue_.end());
-      clear_img_sub_locked(host_id);
-      apply_head_locked();
-      if (was_head && !queue_.empty()) {
-        has_new = true;
-        new_head = queue_.front();
-        rest.assign(queue_.begin() + 1, queue_.end());
-      }
-      nlohmann::json ack = {{"v", 1}, {"type", "deregister_ack"}, {"status", "ok"}};
-      send_json(from.sin_addr, reply_port, ack);
-    }
-    std::fprintf(stderr, "[RemoteLogger] host '%s' deregistered\n", host_id.c_str());
-    if (has_new) notify_head_change(new_head, rest);
-    return;
-  }
 
-  if (type == "head_alive") {
-    std::lock_guard<std::mutex> lock(mtx_);
-    if (queue_.empty() || queue_.front().host_id != host_id) return;
-    auto & h = queue_.front();
-    h.ip = from.sin_addr;
-    if (msg.contains("data_port")) h.data_port = msg.value("data_port", h.data_port);
-    if (msg.contains("peer_port")) h.peer_port = msg.value("peer_port", h.peer_port);
-    apply_head_locked();
-    return;
-  }
-
-  if (type == "query_head") {
-    bool in_queue = false;
-    bool is_head = false;
-    nlohmann::json ids;
-    HostSlot head_copy;
-    uint16_t reply_port = msg.value("peer_port", 0);
-    {
-      std::lock_guard<std::mutex> lock(mtx_);
-      auto * existing = find_locked(host_id);
-      in_queue = existing != nullptr;
-      if (existing && existing->peer_port) reply_port = existing->peer_port;
-      ids = queue_ids_locked();
-      if (!queue_.empty()) {
-        head_copy = queue_.front();
-        is_head = head_copy.host_id == host_id;
+      bool is_head = false;
+      bool queue_full = false;
+      nlohmann::json ids;
+      HostSlot head_copy;
+      {
+        std::lock_guard<std::mutex> lock(mtx_);
+        auto * existing = find_locked(host_id);
+        if (existing) {
+          existing->name = msg.value("name", existing->name);
+          existing->ip = from.sin_addr;
+          existing->data_port = data_port;
+          existing->peer_port = peer_port;
+        } else {
+          if (queue_.size() >= kMaxHosts) {
+            queue_full = true;
+          } else {
+            HostSlot slot;
+            slot.host_id = host_id;
+            slot.name = msg.value("name", "");
+            slot.ip = from.sin_addr;
+            slot.data_port = data_port;
+            slot.peer_port = peer_port;
+            queue_.push_back(std::move(slot));
+            std::fprintf(stderr, "[RemoteLogger] host '%s' queued (%zu)\n",
+                         host_id.c_str(), queue_.size());
+          }
+        }
+        if (!queue_full) {
+          is_head = !queue_.empty() && queue_.front().host_id == host_id;
+          apply_head_locked(is_head);
+          ids = queue_ids_locked();
+          if (!queue_.empty()) head_copy = queue_.front();
+        }
       }
-    }
-    if (!reply_port) reply_port = ntohs(from.sin_port);
-    nlohmann::json ack;
-    ack["v"] = 1;
-    ack["type"] = "register_ack";
-    ack["robot"] = sender_name;
-    ack["queue"] = ids;
-    if (!in_queue) {
-      ack["status"] = "error";
-      ack["message"] = "not in queue";
-    } else {
+
+      if (queue_full) {
+        nlohmann::json err = {{"v", 1},
+                              {"type", "register_ack"},
+                              {"status", "error"},
+                              {"message", "host queue full"}};
+        send_json(from.sin_addr, peer_port, err);
+        return;
+      }
+
+      nlohmann::json ack;
+      ack["v"] = 1;
+      ack["type"] = "register_ack";
       ack["status"] = "ok";
-      ack["role"] = is_head ? "head" : "follower";
-      if (!is_head) {
+      ack["robot"] = sender_name;
+      ack["queue"] = ids;
+      if (is_head) {
+        ack["role"] = "head";
+      } else {
+        ack["role"] = "follower";
         ack["head"] = {
           {"host_id", head_copy.host_id},
           {"ip", ip_string(head_copy.ip)},
@@ -462,66 +427,219 @@ void ControlPlane::handle(const char * buf, size_t n, const sockaddr_in & from)
           {"data_port", head_copy.data_port},
         };
       }
+      send_json(from.sin_addr, peer_port, ack);
+      return;
     }
-    send_json(from.sin_addr, reply_port, ack);
-  }
 
-  if (type == "calib_cmd") {
-    const auto cmd = msg.value("cmd", "");
-    if (cmd.empty() || host_id.empty()) return;
-    {
-      std::lock_guard<std::mutex> lock(mtx_);
-      if (!find_locked(host_id)) return;
-      if (calib_cmds_.size() >= 32) calib_cmds_.pop_front();
-      calib_cmds_.push_back(cmd);
-    }
-    return;
-  }
-
-  if (type == "json") {
-    if (host_id.empty() || !msg.contains("data")) return;
-    {
-      std::lock_guard<std::mutex> lock(mtx_);
-      if (!find_locked(host_id)) return;
-      if (inbound_json_.size() >= 64) inbound_json_.pop_front();
-      inbound_json_.push_back(msg["data"]);
-    }
-    return;
-  }
-
-  if (type == "img_subscribe") {
-    if (host_id.empty()) return;
-    std::unordered_set<std::string> streams;
-    if (msg.contains("streams") && msg["streams"].is_array()) {
-      for (const auto & s : msg["streams"]) {
-        if (s.is_string()) {
-          auto name = s.get<std::string>();
-          if (!name.empty()) streams.insert(std::move(name));
+    if (type == "deregister") {
+      bool found = false;
+      bool was_head = false;
+      uint16_t reply_port = msg.value("peer_port", ntohs(from.sin_port));
+      HostSlot new_head;
+      std::vector<HostSlot> rest;
+      bool has_new = false;
+      {
+        std::lock_guard<std::mutex> lock(mtx_);
+        auto * existing = find_locked(host_id);
+        if (existing) {
+          found = true;
+          was_head = queue_.front().host_id == host_id;
+          reply_port = existing->peer_port;
+          queue_.erase(std::remove_if(queue_.begin(), queue_.end(),
+                                      [&](const HostSlot & h) { return h.host_id == host_id; }),
+                       queue_.end());
+          clear_img_sub_locked(host_id);
+          apply_head_locked(false);
+          if (was_head && !queue_.empty()) {
+            has_new = true;
+            new_head = queue_.front();
+            rest.assign(queue_.begin() + 1, queue_.end());
+          }
         }
       }
+      nlohmann::json ack = {{"v", 1}, {"type", "deregister_ack"}, {"status", "ok"}};
+      send_json(from.sin_addr, reply_port, ack);
+      if (!found) return;
+      std::fprintf(stderr, "[RemoteLogger] host '%s' deregistered\n", host_id.c_str());
+      if (has_new) notify_head_change(new_head, rest);
+      return;
     }
-    nlohmann::json ack = {{"v", 1}, {"type", "img_subscribe_ack"}, {"status", "ok"}};
-    uint16_t reply_port = msg.value("peer_port", 0);
-    {
+
+    if (type == "head_alive") {
       std::lock_guard<std::mutex> lock(mtx_);
-      auto * existing = find_locked(host_id);
-      if (!existing) {
+      if (queue_.empty() || queue_.front().host_id != host_id) return;
+      auto & h = queue_.front();
+      h.ip = from.sin_addr;
+      if (msg.contains("data_port")) h.data_port = msg.value("data_port", h.data_port);
+      if (msg.contains("peer_port")) h.peer_port = msg.value("peer_port", h.peer_port);
+      apply_head_locked(true);
+      return;
+    }
+
+    if (type == "query_head") {
+      bool in_queue = false;
+      bool is_head = false;
+      nlohmann::json ids;
+      HostSlot head_copy;
+      uint16_t reply_port = msg.value("peer_port", 0);
+      {
+        std::lock_guard<std::mutex> lock(mtx_);
+        auto * existing = find_locked(host_id);
+        in_queue = existing != nullptr;
+        if (existing && existing->peer_port) reply_port = existing->peer_port;
+        ids = queue_ids_locked();
+        if (!queue_.empty()) {
+          head_copy = queue_.front();
+          is_head = head_copy.host_id == host_id;
+        }
+      }
+      if (!reply_port) reply_port = ntohs(from.sin_port);
+      nlohmann::json ack;
+      ack["v"] = 1;
+      ack["type"] = "register_ack";
+      ack["robot"] = sender_name;
+      ack["queue"] = ids;
+      if (!in_queue) {
         ack["status"] = "error";
         ack["message"] = "not in queue";
-        if (!reply_port) reply_port = ntohs(from.sin_port);
-        send_json(from.sin_addr, reply_port, ack);
-        return;
+      } else {
+        ack["status"] = "ok";
+        ack["role"] = is_head ? "head" : "follower";
+        if (!is_head) {
+          ack["head"] = {
+            {"host_id", head_copy.host_id},
+            {"ip", ip_string(head_copy.ip)},
+            {"peer_port", head_copy.peer_port},
+            {"data_port", head_copy.data_port},
+          };
+        }
       }
-      if (!reply_port) reply_port = existing->peer_port;
-      if (streams.empty()) img_subs_.erase(host_id);
-      else img_subs_[host_id] = std::move(streams);
-      rebuild_img_union_locked();
-      ack["streams"] = nlohmann::json::array();
-      for (const auto & s : img_union_) ack["streams"].push_back(s);
-      std::fprintf(stderr, "[RemoteLogger] img_subscribe host=%s union=%zu\n",
-                   host_id.c_str(), img_union_.size());
+      send_json(from.sin_addr, reply_port, ack);
+      return;
     }
-    send_json(from.sin_addr, reply_port, ack);
+
+    if (type == "calib_cmd") {
+      const auto cmd = msg.value("cmd", "");
+      if (cmd.empty() || host_id.empty()) return;
+      {
+        std::lock_guard<std::mutex> lock(mtx_);
+        if (!find_locked(host_id)) return;
+        if (calib_cmds_.size() >= 32) calib_cmds_.pop_front();
+        calib_cmds_.push_back(cmd);
+      }
+      return;
+    }
+
+    if (type == "json") {
+      if (host_id.empty() || !msg.contains("data")) return;
+      nlohmann::json data;
+      JsonHandler handler;
+      bool log_tx = false;
+      TxCap logged_cap;
+      {
+        std::lock_guard<std::mutex> lock(mtx_);
+        if (!find_locked(host_id)) return;
+        data = msg["data"];
+        if (inbound_json_.size() >= 64) inbound_json_.pop_front();
+        inbound_json_.push_back(data);
+        // 调试指令：远程画质上限，立即生效（不依赖业务 poll / 回调）。
+        if (data.is_object() && data.value("cmd", "") == "set_img_tx") {
+          TxCap & cap = img_tx_caps_[host_id];
+          if (data.contains("max_width") && data["max_width"].is_number_integer())
+            cap.max_width = data["max_width"].get<int>();
+          if (data.contains("max_quality") && data["max_quality"].is_number_integer())
+            cap.max_quality = data["max_quality"].get<int>();
+          if (data.contains("max_fps") && data["max_fps"].is_number_integer())
+            cap.max_fps = data["max_fps"].get<int>();
+          if (data.contains("level") && data["level"].is_number_integer())
+            cap.max_level = data["level"].get<int>();
+          else if (data.contains("max_level") && data["max_level"].is_number_integer())
+            cap.max_level = data["max_level"].get<int>();
+          rebuild_tx_cap_locked();
+          logged_cap = cap;
+          log_tx = true;
+        }
+        handler = json_handler_;
+      }
+      if (log_tx) {
+        std::fprintf(stderr,
+                     "[RemoteLogger] set_img_tx host=%s w=%d q=%d fps=%d level=%d\n",
+                     host_id.c_str(), logged_cap.max_width, logged_cap.max_quality,
+                     logged_cap.max_fps, logged_cap.max_level);
+      }
+      if (handler) {
+        try {
+          handler(data);
+        } catch (const std::exception & e) {
+          std::fprintf(stderr, "[RemoteLogger] json_handler: %s\n", e.what());
+        } catch (...) {
+          std::fprintf(stderr, "[RemoteLogger] json_handler: unknown error\n");
+        }
+      }
+      return;
+    }
+
+    if (type == "img_subscribe") {
+      if (host_id.empty()) return;
+      std::unordered_set<std::string> streams;
+      if (msg.contains("streams") && msg["streams"].is_array()) {
+        for (const auto & s : msg["streams"]) {
+          if (s.is_string()) {
+            auto name = s.get<std::string>();
+            if (!name.empty()) streams.insert(std::move(name));
+          }
+        }
+      }
+      TxCap cap;
+      if (msg.contains("max_width") && msg["max_width"].is_number_integer())
+        cap.max_width = msg["max_width"].get<int>();
+      if (msg.contains("max_quality") && msg["max_quality"].is_number_integer())
+        cap.max_quality = msg["max_quality"].get<int>();
+      if (msg.contains("max_fps") && msg["max_fps"].is_number_integer())
+        cap.max_fps = msg["max_fps"].get<int>();
+      if (msg.contains("max_level") && msg["max_level"].is_number_integer())
+        cap.max_level = msg["max_level"].get<int>();
+      const bool has_cap_field = msg.contains("max_width") || msg.contains("max_quality") ||
+                                 msg.contains("max_fps") || msg.contains("max_level");
+
+      nlohmann::json ack = {{"v", 1}, {"type", "img_subscribe_ack"}, {"status", "ok"}};
+      uint16_t reply_port = msg.value("peer_port", 0);
+      bool not_found = false;
+      size_t union_sz = 0;
+      {
+        std::lock_guard<std::mutex> lock(mtx_);
+        auto * existing = find_locked(host_id);
+        if (!existing) {
+          not_found = true;
+          ack["status"] = "error";
+          ack["message"] = "not in queue";
+          if (!reply_port) reply_port = ntohs(from.sin_port);
+        } else {
+          if (!reply_port) reply_port = existing->peer_port;
+          if (streams.empty()) {
+            img_subs_.erase(host_id);
+            img_tx_caps_.erase(host_id);
+          } else {
+            img_subs_[host_id] = std::move(streams);
+            if (has_cap_field) img_tx_caps_[host_id] = cap;
+          }
+          rebuild_img_union_locked();
+          rebuild_tx_cap_locked();
+          union_sz = img_union_.size();
+          ack["streams"] = nlohmann::json::array();
+          for (const auto & s : img_union_) ack["streams"].push_back(s);
+        }
+      }
+      send_json(from.sin_addr, reply_port, ack);
+      if (!not_found) {
+        std::fprintf(stderr, "[RemoteLogger] img_subscribe host=%s union=%zu\n",
+                     host_id.c_str(), union_sz);
+      }
+      return;
+    }
+  } catch (const std::exception & e) {
+    std::fprintf(stderr, "[RemoteLogger] handle error: %s\n", e.what());
+  } catch (...) {
   }
 }
 
@@ -541,6 +659,12 @@ bool ControlPlane::poll_json(nlohmann::json & data)
   data = std::move(inbound_json_.front());
   inbound_json_.pop_front();
   return true;
+}
+
+void ControlPlane::set_json_handler(JsonHandler handler)
+{
+  std::lock_guard<std::mutex> lock(mtx_);
+  json_handler_ = std::move(handler);
 }
 
 }  // namespace logger

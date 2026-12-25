@@ -3,6 +3,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <string>
 
@@ -17,8 +18,8 @@ namespace omniscope
 
 /// 车载高频遥测与调试日志核心。
 ///
-///   plot / log     → 本地异步 .rlog + 局域网 UDP 单播（队首中继）
-///   plot_image     → 自动限频/丢帧入选 → 硬件加速/JPEG 压缩 → 本地 .rlog；UDP 分片仅当 Host 订阅时发送
+///   plot / log     → 本地异步 .rlog + 非阻塞 UDP 单播（队首中继，disk-first）
+///   plot_image     → 按 meta.name 限频选帧 → 本地 .rlog 保持配置参数；UDP 按自适应档位双路编码发送
 ///   enable_remote  → 自动局域网 Beacon 广播 + Host 队列连接管理
 class RemoteLogger
 {
@@ -31,12 +32,12 @@ public:
     bool enable_local = true;
     std::string log_dir = "./logs";
     size_t var_buffer_size = 1024;
-    size_t img_buffer_size = 10;
+    size_t img_buffer_size = 10;     ///< YAML 兼容保留字段；图像侧使用每路深度 1 邮箱
     int img_width = 640;
     int img_quality = 50;
-    uint32_t heartbeat_interval_ms = 0;
+    uint32_t heartbeat_interval_ms = 500;  ///< 向队首发送心跳间隔（0 = 关闭）
     std::string sender_name;
-    /// beacon 身份：normal=普通调试程序，calibrate=相机标定程序（host 据此开页）
+    /// beacon 身份：normal=普通调试程序，calibrate=相机标定程序，tfviz=TF Viz（host 据此开页）
     std::string app = "normal";
     uint32_t beacon_interval_ms = 1000;
     uint32_t head_timeout_ms = 2000;
@@ -68,6 +69,12 @@ public:
   bool poll_calib_cmd(std::string & cmd);
   /// host 下发的通用 JSON 控制命令
   bool poll_json(nlohmann::json & data);
+  /// host type=json 到达时回调（控制线程、锁外、异常保护）；传空 function 取消。
+  void set_json_callback(std::function<void(const nlohmann::json &)> cb);
+  /// 远程 UDP JPEG 上限（只影响 UDP 与自适应档位，不影响本地 .rlog）；max_level>=0 表示至少降到该档。
+  void apply_tx_cap(int max_width, int max_quality, int max_fps, int max_level = -1);
+  /// 当前远程自适应档位（0..3，数字越大画质越低）。
+  int tx_level() const;
   void shutdown();
 
 private:

@@ -1,5 +1,7 @@
 #include "internal/transport.hpp"
 
+#include "internal/proto.hpp"
+
 #include <arpa/inet.h>
 #include <cerrno>
 #include <ifaddrs.h>
@@ -17,42 +19,45 @@ namespace logger
 bool UdpSocket::bind(uint16_t port, bool broadcast, bool reuse_port)
 {
   close();
-  fd_ = ::socket(AF_INET, SOCK_DGRAM, 0);
-  if (fd_ < 0) return false;
+  int fd = ::socket(AF_INET, SOCK_DGRAM, 0);
+  if (fd < 0) return false;
   int yes = 1;
-  ::setsockopt(fd_, SOL_SOCKET, SO_REUSEADDR, &yes, sizeof(yes));
+  ::setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &yes, sizeof(yes));
   if (reuse_port) {
 #ifdef SO_REUSEPORT
-    ::setsockopt(fd_, SOL_SOCKET, SO_REUSEPORT, &yes, sizeof(yes));
+    ::setsockopt(fd, SOL_SOCKET, SO_REUSEPORT, &yes, sizeof(yes));
 #endif
   }
   if (broadcast) {
-    ::setsockopt(fd_, SOL_SOCKET, SO_BROADCAST, &yes, sizeof(yes));
+    ::setsockopt(fd, SOL_SOCKET, SO_BROADCAST, &yes, sizeof(yes));
   }
+  int sndbuf = kUdpSendBufBytes;
+  (void)::setsockopt(fd, SOL_SOCKET, SO_SNDBUF, &sndbuf, sizeof(sndbuf));
   sockaddr_in local{};
   local.sin_family = AF_INET;
   local.sin_addr.s_addr = htonl(INADDR_ANY);
   local.sin_port = htons(port);
-  if (::bind(fd_, reinterpret_cast<sockaddr *>(&local), sizeof(local)) < 0) {
-    close();
+  if (::bind(fd, reinterpret_cast<sockaddr *>(&local), sizeof(local)) < 0) {
+    ::close(fd);
     return false;
   }
+  fd_.store(fd, std::memory_order_release);
   return true;
 }
 
 void UdpSocket::close()
 {
-  if (fd_ < 0) return;
-  ::close(fd_);
-  fd_ = -1;
+  int fd = fd_.exchange(-1, std::memory_order_acq_rel);
+  if (fd >= 0) ::close(fd);
 }
 
 ssize_t UdpSocket::recvfrom_nb(void * buf, size_t len, sockaddr_in * from)
 {
-  if (fd_ < 0) return -1;
+  int fd = fd_.load(std::memory_order_acquire);
+  if (fd < 0) return -1;
   sockaddr_in src{};
   socklen_t flen = sizeof(src);
-  ssize_t n = ::recvfrom(fd_, buf, len, MSG_DONTWAIT,
+  ssize_t n = ::recvfrom(fd, buf, len, MSG_DONTWAIT,
                          reinterpret_cast<sockaddr *>(&src), &flen);
   if (n > 0 && from) *from = src;
   return n;
@@ -60,21 +65,28 @@ ssize_t UdpSocket::recvfrom_nb(void * buf, size_t len, sockaddr_in * from)
 
 bool UdpSocket::sendto(const void * data, size_t len, const sockaddr_in & dest) const
 {
-  if (fd_ < 0) return false;
-  return ::sendto(fd_, data, len, 0, reinterpret_cast<const sockaddr *>(&dest),
-                  sizeof(dest)) >= 0;
+  int fd = fd_.load(std::memory_order_acquire);
+  if (fd < 0) return false;
+  // 数据面不可阻塞：弱网 EAGAIN 直接失败，由上层丢包，避免回压 worker/落盘。
+  ssize_t n = ::sendto(fd, data, len, MSG_DONTWAIT,
+                       reinterpret_cast<const sockaddr *>(&dest), sizeof(dest));
+  return n >= 0 && static_cast<size_t>(n) == len;
 }
 
 bool UdpSocket::sendmsg(const struct iovec * iov, int iovcnt,
                         const sockaddr_in & dest) const
 {
-  if (fd_ < 0 || !iov || iovcnt <= 0) return false;
+  int fd = fd_.load(std::memory_order_acquire);
+  if (fd < 0 || !iov || iovcnt <= 0) return false;
+  size_t total = 0;
+  for (int i = 0; i < iovcnt; ++i) total += iov[i].iov_len;
   msghdr msg{};
   msg.msg_name = const_cast<sockaddr_in *>(&dest);
   msg.msg_namelen = sizeof(dest);
   msg.msg_iov = const_cast<struct iovec *>(iov);
   msg.msg_iovlen = static_cast<size_t>(iovcnt);
-  return ::sendmsg(fd_, &msg, 0) >= 0;
+  ssize_t n = ::sendmsg(fd, &msg, MSG_DONTWAIT);
+  return n >= 0 && static_cast<size_t>(n) == total;
 }
 
 bool UdpSocket::sendto(const void * data, size_t len, in_addr ip, uint16_t port) const

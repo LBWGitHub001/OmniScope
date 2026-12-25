@@ -5,6 +5,7 @@
 #include "data.hpp"
 #include "image.hpp"
 #include "session.hpp"
+#include "tx_profile.hpp"
 
 #include "omniscope/remote_logger.hpp"
 
@@ -35,6 +36,9 @@ public:
   void plot_image(const cv::Mat & img, const nlohmann::json & meta);
   bool poll_calib_cmd(std::string & cmd);
   bool poll_json(nlohmann::json & data);
+  void set_json_handler(ControlPlane::JsonHandler handler);
+  void apply_tx_cap(const TxCap & cap);
+  int tx_level() const { return tx_.level(); }
 
 private:
   struct VarEntry
@@ -63,6 +67,7 @@ private:
   static uint8_t level_prio(const std::string & level);
   void note_stream(const std::string & name);
   void maybe_send_catalog();
+  void maybe_plot_tx_stats();
   static std::string resolve_sender(const std::string & name);
 
   RemoteLogger::Config cfg_;
@@ -73,12 +78,15 @@ private:
   DataPlane data_{control_};
   Session session_;
   FpsGate fps_;
+  FpsGate tx_fps_;
   Mailbox mailbox_;
+  TxAdaptor tx_;
+  std::atomic<uint32_t> img_tx_ok_{0};
+  std::chrono::steady_clock::time_point last_tx_stats_{};
 
-  std::vector<VarEntry> var_buf_;
+  std::deque<VarEntry> var_buf_;
   std::mutex var_mtx_;
   std::condition_variable var_cv_;
-  std::mutex var_wake_mtx_;
 
   std::mutex stream_mtx_;
   std::unordered_set<std::string> known_streams_;
@@ -89,6 +97,7 @@ private:
   std::condition_variable disk_cv_;
   std::condition_variable disk_idle_cv_;
   std::atomic<bool> disk_open_{false};
+  std::atomic<bool> disk_abort_{false};
 
   std::thread var_worker_;
   std::thread img_worker_;

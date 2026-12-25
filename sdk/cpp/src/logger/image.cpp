@@ -2,7 +2,9 @@
 
 #include "internal/proto.hpp"
 
+#include <algorithm>
 #include <chrono>
+#include <cstdio>
 #include <opencv2/imgcodecs.hpp>
 #include <opencv2/imgproc.hpp>
 
@@ -23,16 +25,28 @@ std::string stream_name(const nlohmann::json & meta)
 void FpsGate::reset()
 {
   std::lock_guard<std::mutex> lock(mtx_);
-  due_ns_.clear();
+  states_.clear();
 }
 
 bool FpsGate::select(uint64_t ts, const std::string & name)
 {
+  return select(ts, name, kImgSaveFps);
+}
+
+bool FpsGate::select(uint64_t ts, const std::string & name, int fps)
+{
+  if (fps < 1) fps = 1;
+  const uint64_t period = 1000000000ULL / static_cast<uint64_t>(fps);
   std::lock_guard<std::mutex> lock(mtx_);
-  uint64_t & due = due_ns_[name];
-  if (due != 0 && ts < due) return false;
-  due = (due == 0) ? ts + kImgSavePeriodNs
-                   : due + ((ts - due) / kImgSavePeriodNs + 1) * kImgSavePeriodNs;
+  State & st = states_[name];
+  if (st.due == 0 || ts < st.last_ts || st.due > ts + period) {
+    st.last_ts = ts;
+    st.due = ts + period;
+    return true;
+  }
+  st.last_ts = ts;
+  if (ts < st.due) return false;
+  st.due = st.due + ((ts - st.due) / period + 1) * period;
   return true;
 }
 
@@ -65,9 +79,7 @@ bool Mailbox::take(ImgFrame & out, int timeout_ms, const std::atomic<bool> & run
   });
 
   auto pick = slots_.end();
-  auto start = slots_.find(rr_key_);
-  if (start != slots_.end()) ++start;
-  else start = slots_.begin();
+  auto start = rr_key_.empty() ? slots_.begin() : slots_.upper_bound(rr_key_);
 
   auto it = start;
   for (size_t n = 0; n < slots_.size(); ++n) {
@@ -90,7 +102,11 @@ bool Mailbox::take(ImgFrame & out, int timeout_ms, const std::atomic<bool> & run
   return true;
 }
 
-void Mailbox::wake() { cv_.notify_all(); }
+void Mailbox::wake()
+{
+  std::lock_guard<std::mutex> lock(mtx_);
+  cv_.notify_all();
+}
 
 void Mailbox::clear()
 {
@@ -104,23 +120,29 @@ void Mailbox::clear()
   rr_key_.clear();
 }
 
-bool encode_jpeg(cv::Mat & img, int width, int quality, std::vector<uint8_t> & jpeg)
+bool encode_jpeg(const cv::Mat & img, int width, int quality, std::vector<uint8_t> & jpeg)
 {
-  if (img.empty() || img.cols <= 0) return false;
-  cv::Mat work;
-  if (width > 0 && img.cols > width) {
-    double scale = static_cast<double>(width) / img.cols;
-    int new_h = static_cast<int>(img.rows * scale);
-    if (new_h < 1) new_h = 1;
-    cv::resize(img, work, cv::Size(width, new_h));
-    img.release();
-  } else {
-    work = std::move(img);
+  if (img.empty() || img.cols <= 0 || img.rows <= 0) return false;
+  const int q = std::max(1, std::min(100, quality));
+  try {
+    cv::Mat work;
+    const cv::Mat * src = &img;
+    if (width > 0 && img.cols > width) {
+      double scale = static_cast<double>(width) / img.cols;
+      int new_h = static_cast<int>(img.rows * scale);
+      if (new_h < 1) new_h = 1;
+      cv::resize(img, work, cv::Size(width, new_h));
+      src = &work;
+    }
+    std::vector<int> params = {cv::IMWRITE_JPEG_QUALITY, q};
+    if (!cv::imencode(".jpg", *src, jpeg, params) || jpeg.empty()) return false;
+    return true;
+  } catch (const cv::Exception & e) {
+    std::fprintf(stderr, "[RemoteLogger] encode_jpeg: %s\n", e.what());
+    return false;
+  } catch (...) {
+    return false;
   }
-  std::vector<int> params = {cv::IMWRITE_JPEG_QUALITY, quality};
-  if (!cv::imencode(".jpg", work, jpeg, params) || jpeg.empty()) return false;
-  work.release();
-  return true;
 }
 
 }  // namespace logger

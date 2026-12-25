@@ -45,7 +45,10 @@ bool Session::ensure_file()
     return false;
   }
   uint32_t magic = kFileMagicV2;
-  if (::write(fd_, &magic, sizeof(magic)) != static_cast<ssize_t>(sizeof(magic))) {
+  ::iovec v{};
+  v.iov_base = &magic;
+  v.iov_len = sizeof(magic);
+  if (!writev_all(&v, 1)) {
     std::fprintf(stderr, "[RemoteLogger] Failed to write magic to %s\n", path_.c_str());
     ::close(fd_);
     fd_ = -1;
@@ -60,10 +63,41 @@ bool Session::ensure_file()
 bool Session::writev_all(const struct ::iovec * iov, int iovcnt)
 {
   if (fd_ < 0 || !iov || iovcnt <= 0) return false;
-  size_t total = 0;
-  for (int i = 0; i < iovcnt; ++i) total += iov[i].iov_len;
-  ssize_t n = ::writev(fd_, iov, iovcnt);
-  return n >= 0 && static_cast<size_t>(n) == total;
+  ::iovec stack_buf[8];
+  std::vector<::iovec> heap_buf;
+  ::iovec * vec = stack_buf;
+  if (iovcnt > 8) {
+    heap_buf.assign(iov, iov + iovcnt);
+    vec = heap_buf.data();
+  } else {
+    for (int i = 0; i < iovcnt; ++i) vec[i] = iov[i];
+  }
+
+  int idx = 0;
+  while (idx < iovcnt) {
+    while (idx < iovcnt && vec[idx].iov_len == 0) ++idx;
+    if (idx >= iovcnt) break;
+    ssize_t n = ::writev(fd_, vec + idx, iovcnt - idx);
+    if (n < 0) {
+      if (errno == EINTR) continue;
+      return false;
+    }
+    if (n == 0) return false;
+    size_t written = static_cast<size_t>(n);
+    while (written > 0 && idx < iovcnt) {
+      if (written < vec[idx].iov_len) {
+        auto * p = static_cast<uint8_t *>(vec[idx].iov_base);
+        vec[idx].iov_base = p + written;
+        vec[idx].iov_len -= written;
+        written = 0;
+      } else {
+        written -= vec[idx].iov_len;
+        vec[idx].iov_len = 0;
+        ++idx;
+      }
+    }
+  }
+  return true;
 }
 
 void Session::sync_locked(bool force)
@@ -74,7 +108,11 @@ void Session::sync_locked(bool force)
     auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(now - last_sync_);
     if (ms.count() < static_cast<int64_t>(kDiskSyncIntervalMs)) return;
   }
-  if (::fdatasync(fd_) != 0) {
+  int rc = 0;
+  do {
+    rc = ::fdatasync(fd_);
+  } while (rc != 0 && errno == EINTR);
+  if (rc != 0) {
     std::fprintf(stderr, "[RemoteLogger] fdatasync failed errno=%d\n", errno);
     return;
   }
