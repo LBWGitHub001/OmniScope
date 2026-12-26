@@ -70,13 +70,42 @@ class CalibrateFeature(FleetBoundFeature):
         if cmd not in ALLOWED_CMDS:
             send_json(handler, {"ok": False, "error": "bad cmd"}, code=400)
             return
+        body = dict(body)
+        q = handler.query or {}
         if cmd == "set_exposure":
             # also allow ?exposure_us= / ?exposure_ms=（数值均为微秒）
             if "exposure_us" not in body and "exposure_ms" not in body:
-                q = (handler.query.get("exposure_us") or handler.query.get("exposure_ms") or [""])[0]
-                if q:
-                    body = dict(body)
-                    body["exposure_us"] = q
+                val = (q.get("exposure_us") or q.get("exposure_ms") or [""])[0]
+                if val:
+                    body["exposure_us"] = val
+        elif cmd == "drop_idx" and "index" not in body:
+            val = (q.get("index") or [""])[0]
+            if val:
+                body["index"] = val
+        elif cmd == "undistort" and "enable" not in body:
+            val = (q.get("enable") or [""])[0].strip().lower()
+            if val in ("1", "true", "on", "yes"):
+                body["enable"] = True
+            elif val in ("0", "false", "off", "no"):
+                body["enable"] = False
+        elif cmd in ("set_model", "calibrate"):
+            if "model" not in body:
+                val = (q.get("model") or [""])[0].strip()
+                if val:
+                    body["model"] = val
+            for bkey in ("fix_k3", "release_object"):
+                if bkey not in body and bkey in q:
+                    val = (q.get(bkey) or [""])[0].strip().lower()
+                    if val in ("1", "true", "on", "yes"):
+                        body[bkey] = True
+                    elif val in ("0", "false", "off", "no"):
+                        body[bkey] = False
+        elif cmd == "set_pattern":
+            for skey in ("pattern", "cols", "rows", "square_size_mm"):
+                if skey not in body and skey in q:
+                    val = (q.get(skey) or [""])[0].strip()
+                    if val:
+                        body[skey] = val
         if not self._send_cmd(cmd, body):
             send_json(handler, {"ok": False, "error": "no robot"}, code=404)
             return

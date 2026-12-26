@@ -7,6 +7,7 @@
   var iid = new URLSearchParams(location.search).get("i") || "";
   var expTimer = null;
   var expSynced = false;
+  var modelSynced = false;
 
   function api(path) {
     if (!iid) return path;
@@ -20,12 +21,16 @@
     $("exp-val").textContent = Math.round(Number(us)) + " us";
   }
 
-  function sendExposure(us) {
-    fetch(api("/api/calib"), {
+  function postCalib(body) {
+    return fetch(api("/api/calib"), {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ cmd: "set_exposure", exposure_us: Number(us) }),
+      body: JSON.stringify(body),
     }).catch(function () {});
+  }
+
+  function sendExposure(us) {
+    postCalib({ cmd: "set_exposure", exposure_us: Number(us) });
   }
 
   function setBar(idFill, idVal, v) {
@@ -36,7 +41,7 @@
     $(idVal).textContent = (pct * 100).toFixed(0) + "%";
   }
 
-  function drawMap(samples) {
+  function drawMap(samples, outlierIndices) {
     var c = $("map");
     var ctx = c.getContext("2d");
     var w = c.width, h = c.height;
@@ -44,54 +49,92 @@
     ctx.fillRect(0, 0, w, h);
     ctx.strokeStyle = "#2c3038";
     ctx.strokeRect(0.5, 0.5, w - 1, h - 1);
+    ctx.beginPath();
+    ctx.moveTo(w / 2, 0); ctx.lineTo(w / 2, h);
+    ctx.moveTo(0, h / 2); ctx.lineTo(w, h / 2);
+    ctx.stroke();
+
     ctx.fillStyle = "rgba(204, 204, 220, 0.4)";
     ctx.font = "11px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace";
     ctx.fillText("coverage XY", 8, 14);
-    (samples || []).forEach(function (s) {
+
+    var outliers = {};
+    (outlierIndices || []).forEach(function (idx) { outliers[idx] = true; });
+
+    (samples || []).forEach(function (s, idx) {
       var x = 4 + Math.max(0, Math.min(1, s.x || 0)) * (w - 8);
       var y = 4 + Math.max(0, Math.min(1, s.y || 0)) * (h - 8);
-      var r = Math.max(3, (s.size || 0.1) * 28);
-      ctx.strokeStyle = "#5e6ad2";
+      var r = Math.max(3, (s.size || 0.1) * 26);
+      var col = outliers[idx] ? "#f07178" : "#5e6ad2";
+      ctx.strokeStyle = col;
       ctx.beginPath();
       ctx.arc(x, y, r, 0, Math.PI * 2);
       ctx.stroke();
-      ctx.fillStyle = ctx.strokeStyle;
+      ctx.fillStyle = col;
       ctx.beginPath();
       ctx.arc(x, y, 2, 0, Math.PI * 2);
       ctx.fill();
     });
   }
 
-  function fmtVec(v, cols) {
+  function fmtVec(v, cols, digits) {
     if (!v || !v.length) return "";
+    var d = digits == null ? 6 : digits;
     var lines = [];
     for (var i = 0; i < v.length; i += cols) {
       lines.push(v.slice(i, i + cols).map(function (x) {
-        return Number(x).toFixed(6);
+        return Number(x).toFixed(d);
       }).join(", "));
     }
     return lines.join("\n");
   }
 
-  function showDone(s) {
+  function renderResultDetail(s) {
+    if (!s.has_cam) {
+      $("result-detail").textContent = "";
+      return;
+    }
     var detail = [];
-    detail.push("calibrated_at: " + (s.calibrated_at || ""));
-    detail.push("reproj: " + Number(s.reproj).toFixed(4) + " px");
-    detail.push("saved: " + (s.saved ? "yes" : "NO"));
-    if (s.result_path) detail.push("path: " + s.result_path);
+    if (s.distortion_model) detail.push("model: " + s.distortion_model + (s.release_object ? " (RO)" : ""));
+    if (s.calibrated_at) detail.push("calibrated_at: " + s.calibrated_at);
+    var rms = s.rms_error != null && s.rms_error >= 0 ? s.rms_error : s.reproj;
+    if (rms != null && rms >= 0) detail.push("RMS: " + Number(rms).toFixed(4) + " px");
+    if (s.mean_error != null && s.mean_error >= 0) detail.push("Mean: " + Number(s.mean_error).toFixed(4) + " px");
+    if (s.max_error != null && s.max_error >= 0) detail.push("Max: " + Number(s.max_error).toFixed(4) + " px");
+    if (s.linear_error != null && s.linear_error >= 0) detail.push("Linear: " + Number(s.linear_error).toFixed(4) + " px");
+    if (s.inlier_count != null) {
+      detail.push("inliers: " + s.inlier_count + " / outliers: " + (s.outlier_count || 0));
+    }
+    detail.push("saved: " + (s.saved ? "yes" : "no"));
+    if (s.result_path) detail.push("result: " + s.result_path);
+    if (s.ros2_path) detail.push("ost.yaml: " + s.ros2_path);
     if (s.camera_matrix) {
-      detail.push("camera_matrix:");
-      detail.push(fmtVec(s.camera_matrix, 3));
+      detail.push("K:");
+      detail.push(fmtVec(s.camera_matrix, 3, 4));
     }
     if (s.distort_coeffs) {
-      detail.push("distort_coeffs:");
-      detail.push(fmtVec(s.distort_coeffs, 5));
+      detail.push("D:");
+      detail.push(fmtVec(s.distort_coeffs, 5, 6));
+    }
+    if (s.projection_matrix) {
+      detail.push("P:");
+      detail.push(fmtVec(s.projection_matrix, 4, 3));
+    }
+    if (s.std_dev_intrinsics && s.std_dev_intrinsics.length) {
+      var names = ["fx", "fy", "cx", "cy", "k1", "k2", "p1", "p2", "k3", "k4", "k5", "k6"];
+      var parts = [];
+      for (var i = 0; i < Math.min(s.std_dev_intrinsics.length, names.length); i++) {
+        var v = Number(s.std_dev_intrinsics[i]);
+        if (v > 0) parts.push(names[i] + "±" + v.toFixed(i < 4 ? 3 : 5));
+      }
+      if (parts.length) detail.push("σ: " + parts.join(" "));
     }
     $("result-detail").textContent = detail.join("\n");
-    $("hint").textContent = s.hint || (iid ? "done — quitting robot" : "done — quitting robot & host");
-    $("btn-c").disabled = true;
-    $("btn-d").disabled = true;
-    $("btn-r").disabled = true;
+  }
+
+  function showClosed(s) {
+    renderResultDetail(s);
+    $("hint").textContent = s.hint || "session closed";
     document.querySelectorAll(".btns button").forEach(function (b) { b.disabled = true; });
     var exp = $("exp");
     if (exp) exp.disabled = true;
@@ -103,30 +146,28 @@
 
   function applyStatus(s) {
     status = s || {};
-    if (status.calib_done) {
-      showDone(status);
-      var res = [];
-      if (status.has_cam) res.push("reproj " + Number(status.reproj).toFixed(4) + " px");
-      if (status.calibrated_at) res.push(status.calibrated_at);
-      if (status.saved) res.push("SAVED");
-      $("result").textContent = res.join(" · ");
-      return;
-    }
-
     var board = $("board");
     if (status.board) {
       board.textContent = "BOARD OK";
+      board.className = "pill ok";
+    } else if (status.undistort) {
+      board.textContent = "UNDISTORT ON";
       board.className = "pill ok";
     } else {
       board.textContent = "BOARD --";
       board.className = "pill dead";
     }
-    $("counts").textContent = "samples " + (status.n || 0);
+
+    var qtxt = "";
+    if (status.quadrants && status.quadrants.length === 4) {
+      qtxt = " · Q[" + status.quadrants.join(",") + "]";
+    }
+    $("counts").textContent = "samples " + (status.n || 0) + qtxt;
     setBar("bx", "vx", status.x);
     setBar("by", "vy", status.y);
     setBar("bs", "vs", status.size);
     setBar("bk", "vk", status.skew);
-    drawMap(status.samples);
+    drawMap(status.samples, status.outlier_indices);
 
     var cov = $("cov");
     if (status.goodenough) {
@@ -141,23 +182,48 @@
     }
 
     var res = [];
-    if (status.has_cam) res.push("reproj " + Number(status.reproj).toFixed(4) + " px");
+    if (status.has_cam) {
+      var rms = status.rms_error != null && status.rms_error >= 0 ? status.rms_error : status.reproj;
+      res.push("RMS " + Number(rms).toFixed(4) + " px");
+      if (status.linear_error != null && status.linear_error >= 0) {
+        res.push("lin " + Number(status.linear_error).toFixed(4) + " px");
+      }
+      if (status.saved) res.push("SAVED");
+    }
     if (status.calibrated_at) res.push(status.calibrated_at);
     $("result").textContent = res.join(" · ");
+    renderResultDetail(status);
     $("hint").textContent = status.hint || "";
 
-    $("btn-c").disabled = (status.n || 0) < (status.min_n || 20);
+    if (status.calib_done) {
+      showClosed(status);
+      return;
+    }
+
+    var minN = status.min_n || 20;
+    $("btn-c").disabled = (status.n || 0) < minN;
     $("btn-d").disabled = !(status.n > 0);
+    $("btn-do").disabled = !(status.outlier_count > 0);
+    $("btn-u").disabled = !status.has_cam;
+    $("btn-u").classList.toggle("active", !!status.undistort);
+    $("btn-s").disabled = !status.has_cam;
     $("btn-r").disabled = !(status.n > 0 || status.has_cam);
 
     var exp = $("exp");
     if (exp) {
-      exp.disabled = !!status.calib_done;
+      exp.disabled = false;
       if (status.exposure_us != null && !expSynced) {
         expSynced = true;
         exp.value = String(status.exposure_us);
         setExpLabel(status.exposure_us);
       }
+    }
+
+    if (!modelSynced && status.distortion_model) {
+      modelSynced = true;
+      var mval = status.distortion_model === "equidistant" ? "fisheye" : status.distortion_model;
+      $("model-sel").value = mval;
+      $("chk-ro").checked = !!status.release_object;
     }
   }
 
@@ -212,7 +278,23 @@
   }
 
   function sendCmd(cmd) {
+    if (cmd === "calibrate") {
+      postCalib({
+        cmd: "calibrate",
+        model: $("model-sel").value,
+        release_object: $("chk-ro").checked,
+      });
+      return;
+    }
     fetch(api("/api/calib") + "?cmd=" + encodeURIComponent(cmd)).catch(function () {});
+  }
+
+  function pushModel() {
+    postCalib({
+      cmd: "set_model",
+      model: $("model-sel").value,
+      release_object: $("chk-ro").checked,
+    });
   }
 
   document.querySelectorAll(".btns button").forEach(function (btn) {
@@ -220,6 +302,9 @@
       sendCmd(btn.getAttribute("data-cmd"));
     });
   });
+
+  $("model-sel").addEventListener("change", pushModel);
+  $("chk-ro").addEventListener("change", pushModel);
 
   (function setupExposure() {
     var exp = $("exp");
@@ -244,7 +329,9 @@
       " ": "add", a: "add", A: "add",
       c: "calibrate", C: "calibrate",
       d: "drop", D: "drop",
-      r: "reset", R: "reset"
+      r: "reset", R: "reset",
+      u: "undistort", U: "undistort",
+      s: "save", S: "save",
     };
     if (map[e.key]) {
       e.preventDefault();
@@ -283,9 +370,9 @@
     try {
       var saved = parseInt(localStorage.getItem(KEY) || "", 10);
       if (saved) apply(saved);
-      else apply(280);
+      else apply(310);
     } catch (e) {
-      apply(280);
+      apply(310);
     }
 
     var drag = null;
@@ -313,7 +400,6 @@
 
     split.addEventListener("pointermove", function (e) {
       if (!drag) return;
-      // panel is on the right: dragging left grows panel
       apply(drag.startW - (e.clientX - drag.startX));
     });
     split.addEventListener("pointerup", endDrag);

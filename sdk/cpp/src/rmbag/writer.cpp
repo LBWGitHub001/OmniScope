@@ -96,8 +96,13 @@ bool Writer::write_all(const void * data, size_t n)
 void Writer::sync()
 {
   if (fd_ < 0) return;
+#if defined(__APPLE__)
+  if (::fsync(fd_) != 0)
+    std::fprintf(stderr, "[rmbag] fsync errno=%d\n", errno);
+#else
   if (::fdatasync(fd_) != 0)
     std::fprintf(stderr, "[rmbag] fdatasync errno=%d\n", errno);
+#endif
 }
 
 }  // namespace rmbag

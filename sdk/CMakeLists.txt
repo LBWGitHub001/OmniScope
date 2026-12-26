@@ -4,6 +4,11 @@ project(omniscope_sdk VERSION 1.0.0 LANGUAGES C CXX)
 include(GNUInstallDirs)
 include(CMakePackageConfigHelpers)
 
+option(OMNISCOPE_BUILD_TESTS "Build OmniScope C++ unit tests" OFF)
+if(OMNISCOPE_BUILD_TESTS)
+    enable_testing()
+endif()
+
 # 同一配置内同时提供两个版本；用户工程通过链接目标选择：
 #   target_link_libraries(robot_node PRIVATE OmniScope::Cpp)       # 主机端 C++17 遥测/标记/录放
 #   target_link_libraries(mcu_fw     PRIVATE OmniScope::Embedded)  # 单片机纯 C99 SWD 邮箱

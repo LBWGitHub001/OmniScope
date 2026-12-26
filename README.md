@@ -108,9 +108,9 @@ OmniScope/
 - 实时推送带时间戳与色彩高亮的分级日志（`DEBUG`, `INFO`, `WARN`, `ERROR`）。
 - 具备自动滚动、快速过滤与 2000 行环形缓冲区保护。
 
-### 5. 视觉相机推流与内参标定 (Vision & Calibration)
+### 5. 视觉相机推流与高精度内参标定 (Vision & Calibration)
 - 实时 JPEG 压缩图传，毫秒级网络回传机器人相机第一视角。
-- 支持平视显示准星（HUD）、目标包围盒与角点自动提取的单目相机内参标定。
+- 升级版单目相机与手眼标定（`omniscope_calibrate` / `OmniScope::Cpp`）：支持棋盘格（`findChessboardCornersSB` 鞍点亚像素 + 自适应窗口 `cornerSubPix` 回退）、对称/非对称圆点阵；支持 `plumb_bob`（5 参数）/ `rational_polynomial`（8 参数）/ `fisheye`（`equidistant` 4 参数）模型、可选 `cv::calibrateCameraRO`（Released-Object）、两轮 Median+MAD 稳健外点剔除、ROS 2 对齐四维边到边归一化覆盖度与四象限门控、实时去畸变网格预览、离线批处理 `--images=DIR`，以及同时导出 `calibration/result.yaml` 与 ROS 2 `camera_info_manager` 兼容 `ost.yaml`。
 
 ### 6. 非侵入式 SWD 变量监视、plot 推送与参数热整定 (SWD Hardware Probe)
 - 基于 OpenOCD Telnet 通讯，无需 halt CPU 即可在 MCU 运行时以 20~50Hz 周期读取/写入全局变量与结构体内存快照。

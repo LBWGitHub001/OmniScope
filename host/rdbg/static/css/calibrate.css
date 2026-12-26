@@ -397,6 +397,42 @@ body.resizing img {
   border-color: #6d78e0;
 }
 
+.model-row {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.model-row select {
+  height: 28px;
+  padding: 0 8px;
+  background: var(--input);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  font-family: var(--mono);
+  font-size: 12px;
+}
+
+.chk-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--muted);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.chk-row input[type="checkbox"] {
+  accent-color: var(--accent);
+}
+
+.btns button.active:not(:disabled) {
+  background: rgba(62, 207, 142, 0.16);
+  border-color: var(--ok);
+  color: var(--ok);
+}
+
 .btns button:disabled {
   opacity: 0.45;
   cursor: not-allowed;

@@ -519,29 +519,62 @@ nlohmann::json rmbag::collect_session_header(
 
 ### 3.8 标定模块 calibration
 
-头文件：`<omniscope/calibration/test_feed.hpp>`，命名空间 `calibration`。仅在 `Eigen3 + yaml-cpp + nlohmann_json` 齐备时编入，同时生成独立节点可执行文件 `omniscope_calibrate`。
+头文件：`<omniscope/calibration/calibrator.hpp>` 与 `<omniscope/calibration/test_feed.hpp>`，命名空间 `calibration`。仅在 `Eigen3 + yaml-cpp + nlohmann_json` 齐备时编入，同时生成独立节点可执行文件 `omniscope_calibrate`（支持 OpenCV 4.x 与 OpenCV 5.x）。
+
+**核心能力（对齐并超越 ROS 2 `camera_calibration`）**
+
+- **标定板**：`PatternType::Chessboard`（`findChessboardCornersSB` 鞍点亚像素 + 经典回退 + 自适应窗口 `cornerSubPix`，含规范化手性/凸性/边界验证）、`Circles`、`AsymmetricCircles`。
+- **畸变模型**：`DistortionModel::PlumbBob`（5 参数，默认 `fix_k3=false`）、`RationalPolynomial`（8 参数）、`Fisheye`（`equidistant` 4 参数，双精度 `CV_64F` 求解与 `CALIB_CHECK_COND` 容错）；可选 `use_release_object`（`cv::calibrateCameraRO`）。
+- **稳健求解与诊断**：两轮 Median + MAD 外点剔除；输出 `rms_error` / `mean_error` / `max_error` / `linear_error`（ROS 2 直线度误差）、`per_view_errors`、`std_dev_intrinsics`、`inlier_indices` / `outlier_indices`、`rectification_matrix`、`projection_matrix`。
+- **覆盖度与门控**：ROS 2 边到边归一化 X/Y/Size/Skew（目标 `0.70 / 0.70 / 0.40 / 0.50`）与四象限计数，`goodenough` 要求四象限均 ≥ 1 样本。
+- **输出格式**：兼容原 `calibration/result.yaml`（附带扩展诊断字段），并支持 `ros2_yaml()` / `save_ros2_yaml()` 导出标准 ROS 2 `camera_info_manager` `ost.yaml`。
+- **去畸变映射**：`init_undistort_maps(size, map1, map2, alpha)` 统一支持 pinhole 与 fisheye 实时 `cv::remap`。
+
+**`omniscope_calibrate` 常用命令行参数**
+
+```bash
+# 在线标定（无相机可用 --test 启动精确 3D 畸变仿真源）
+omniscope_calibrate --test --size=11x8 --square=40 --model=plumb_bob
+omniscope_calibrate --cam=0 --width=1280 --height=960 --model=fisheye
+
+# 离线批处理标定（无需网络/GUI，输出 result.yaml 与 ost.yaml）
+omniscope_calibrate --images=/path/to/imgs --pattern=chessboard --size=11x8 --square=40 \
+  --model=plumb_bob --output=calibration/result.yaml --ros2-output=calibration/ost.yaml
+```
+
+支持参数：`--pattern=chessboard|circles|acircles`、`--size=COLSxROWS`、`--square=MM`、`--model=plumb_bob|rational_polynomial|fisheye`、`--fix-k3`、`--fix-principal-point`、`--fix-aspect-ratio`、`--zero-tangent-dist`、`--release-object`、`--no-outlier-rejection`、`--min-samples=N`、`--width=W --height=H`、`--images=DIR`、`--output=PATH`、`--ros2-output=PATH`。
+
+**远程控制指令（Host Web UI → 标定节点）**
+
+除 `add` / `calibrate` / `drop` / `reset` / `set_exposure` / `quit` / `done` 外，新增 `drop_idx`、`drop_outliers`、`undistort`、`save`、`set_model`、`set_pattern`。标定完成后节点保持推流并默认开启实时去畸变网格预览。
 
 ---
 
-#### `calibration::make_chessboard`
+#### `calibration::make_chessboard` / `make_circles_grid` / `make_acircles_grid`
 
 ```cpp
 cv::Mat calibration::make_chessboard(cv::Size pattern, int square_px, int margin);
+cv::Mat calibration::make_circles_grid(cv::Size pattern, int spacing_px, int radius_px, int margin);
+cv::Mat calibration::make_acircles_grid(cv::Size pattern, int spacing_px, int radius_px, int margin);
 ```
 
-生成棋盘格标定板图像。`pattern` 为内角点数（如 `{11, 8}`），`square_px` 单格像素边长，`margin` 白边像素。
+生成像素中心对齐的棋盘格 / 对称圆点 / 非对称圆点标定板纹理。
 
 ---
 
 #### `calibration::TestFeed`
 
 ```cpp
-explicit TestFeed(cv::Size pattern = {11, 8}, cv::Size frame = {640, 480});
+explicit TestFeed(
+  cv::Size pattern = {11, 8}, cv::Size frame = {640, 480},
+  DistortionModel model = DistortionModel::PlumbBob, double square_size_mm = 40.0,
+  const cv::Mat & custom_K = {}, const cv::Mat & custom_D = {});
+cv::Mat render_pose(const cv::Mat & rvec, const cv::Mat & tvec, double noise_stddev = 0.0, cv::RNG * rng = nullptr) const;
 void read(cv::Mat & img, std::chrono::steady_clock::time_point & timestamp);
 cv::Mat next_frame();
 ```
 
-无硬件仿真数据源：周期性平移/缩放/轻透视棋盘格视频流，用于标定流程自测（`app="calibrate"` 时 Host 开标定页）。
+物理精确的 3D 针孔 + 畸变逆光线投影仿真相机源：预计算像素光线图，以 6-DOF 轨迹系统扫过四象限、近远 Z 深度与 ±28° 倾角，并暴露 `ground_truth_K()` / `ground_truth_D()` 用于精度基准测试（`sdk/cpp/tests/test_calibrator.cpp`，通过 `-DOMNISCOPE_BUILD_TESTS=ON` 启用）。
 
 ---
 

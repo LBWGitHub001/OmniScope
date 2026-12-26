@@ -110,10 +110,18 @@ void Session::sync_locked(bool force)
   }
   int rc = 0;
   do {
+#if defined(__APPLE__)
+    rc = ::fsync(fd_);
+#else
     rc = ::fdatasync(fd_);
+#endif
   } while (rc != 0 && errno == EINTR);
   if (rc != 0) {
+#if defined(__APPLE__)
+    std::fprintf(stderr, "[RemoteLogger] fsync failed errno=%d\n", errno);
+#else
     std::fprintf(stderr, "[RemoteLogger] fdatasync failed errno=%d\n", errno);
+#endif
     return;
   }
   last_sync_ = now;

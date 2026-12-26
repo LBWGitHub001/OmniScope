@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Calibrate · rdbg</title>
-<link rel="stylesheet" href="/static/css/calibrate.css?v=7">
+<link rel="stylesheet" href="/static/css/calibrate.css?v=8">
 </head>
 <body>
 <header id="top">
@@ -21,7 +21,7 @@
 <main>
   <section id="view">
     <img id="frame" alt="calibrate stream">
-    <div id="placeholder">waiting for ./build/calibrate …</div>
+    <div id="placeholder">waiting for omniscope_calibrate …</div>
   </section>
 
   <div class="splitter" id="splitter" title="拖动调整宽度"></div>
@@ -31,6 +31,19 @@
     <div class="sec-label">Status</div>
     <div id="board" class="pill dead">BOARD --</div>
     <div id="counts">samples 0</div>
+
+    <div class="sec-label">Model</div>
+    <div class="model-row">
+      <select id="model-sel" title="distortion model">
+        <option value="plumb_bob">plumb_bob (5)</option>
+        <option value="rational_polynomial">rational_polynomial (8)</option>
+        <option value="fisheye">fisheye / equidistant (4)</option>
+      </select>
+      <label class="chk-row" title="cv::calibrateCameraRO">
+        <input type="checkbox" id="chk-ro">
+        <span>Release-Object (RO)</span>
+      </label>
+    </div>
 
     <div class="sec-label">Coverage</div>
     <div class="bar-row"><span>X</span><div class="track"><div class="fill" id="bx"></div></div><em id="vx">0%</em></div>
@@ -54,12 +67,16 @@
       <button data-cmd="add">ADD</button>
       <button data-cmd="calibrate" class="primary" id="btn-c" disabled>CALIBRATE</button>
       <button data-cmd="drop" id="btn-d" disabled>DROP</button>
+      <button data-cmd="drop_outliers" id="btn-do" disabled>DROP OUTLIERS</button>
+      <button data-cmd="undistort" id="btn-u" disabled>UNDISTORT (U)</button>
+      <button data-cmd="save" id="btn-s" disabled>SAVE YAML (S)</button>
       <button data-cmd="reset" id="btn-r" disabled>RESET</button>
+      <button data-cmd="quit" id="btn-q">QUIT</button>
     </div>
-    <p class="keys">SPACE add · C calibrate · D drop · R reset</p>
+    <p class="keys">SPACE add · C calibrate · D drop · U undistort · S save · R reset</p>
   </aside>
 </main>
 
-<script src="/static/js/calibrate.js?v=7"></script>
+<script src="/static/js/calibrate.js?v=8"></script>
 </body>
 </html>

@@ -31,8 +31,8 @@ sdk/
 │       │   ├── writer.hpp                 # 高吞吐无损写盘器
 │       │   └── playback.hpp               # 硬件在环回放器
 │       └── calibration/                   # 相机与手眼标定公共头文件
-│           ├── calibrator.hpp             # 棋盘格四维覆盖度标定算法
-│           └── test_feed.hpp              # 虚拟棋盘格仿真数据源
+│           ├── calibrator.hpp             # 高精度标定核心（SB/多模型/RO/外点剔除/ROS 2 ost.yaml）
+│           └── test_feed.hpp              # 物理精确 3D 畸变仿真数据源与圆点/棋盘纹理生成
 │
 └── src/                                   # 【统一源码实现根目录】
     ├── logger/                            # 遥测实现 (UDP 传输、协议引擎、图像压缩、异步落盘)
