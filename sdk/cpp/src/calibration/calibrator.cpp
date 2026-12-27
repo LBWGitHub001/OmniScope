@@ -748,7 +748,7 @@ double Calibrator::compute_linear_error(
   if (w < 3 && h < 3) return 0.0;
 
   cv::Mat P3 = P(cv::Range(0, 3), cv::Range(0, 3)).clone();
-  double err_sum = 0.0;
+  double err_sq_sum = 0.0;
   size_t count = 0;
 
   for (int idx : inliers) {
@@ -761,13 +761,14 @@ double Calibrator::compute_linear_error(
     }
     if (und.size() != static_cast<size_t>(w * h)) continue;
 
-    // 每一行
+    // 每一行（与 ROS 2 MonoCalibrator.linear_error 一致：计算 RMS 直线度误差）
     if (w >= 3) {
       for (int r = 0; r < h; r++) {
         const cv::Point2f & a = und[r * w];
         const cv::Point2f & b = und[r * w + w - 1];
         for (int c = 1; c < w - 1; c++) {
-          err_sum += point_to_line_dist(und[r * w + c], a, b);
+          const double e = point_to_line_dist(und[r * w + c], a, b);
+          err_sq_sum += e * e;
           count++;
         }
       }
@@ -784,7 +785,8 @@ double Calibrator::compute_linear_error(
             const cv::Point2f & a = und[first_r * w + c];
             const cv::Point2f & b = und[last_r * w + c];
             for (int r = first_r + 2; r < last_r; r += 2) {
-              err_sum += point_to_line_dist(und[r * w + c], a, b);
+              const double e = point_to_line_dist(und[r * w + c], a, b);
+              err_sq_sum += e * e;
               count++;
             }
           }
@@ -795,13 +797,14 @@ double Calibrator::compute_linear_error(
         const cv::Point2f & a = und[c];
         const cv::Point2f & b = und[(h - 1) * w + c];
         for (int r = 1; r < h - 1; r++) {
-          err_sum += point_to_line_dist(und[r * w + c], a, b);
+          const double e = point_to_line_dist(und[r * w + c], a, b);
+          err_sq_sum += e * e;
           count++;
         }
       }
     }
   }
-  return count > 0 ? err_sum / static_cast<double>(count) : 0.0;
+  return count > 0 ? std::sqrt(err_sq_sum / static_cast<double>(count)) : 0.0;
 }
 
 bool Calibrator::calibrate_camera()

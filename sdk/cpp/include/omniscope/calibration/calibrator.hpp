@@ -68,7 +68,7 @@ struct CalibratorConfig
   bool use_release_object = false;  // 启用 cv::calibrateCameraRO
   bool use_sb_detector = true;      // 启用 cv::findChessboardCornersSB
   bool enable_outlier_rejection = true;
-  double outlier_thresh_px = 1.5;
+  double outlier_thresh_px = 0.5;
   double max_outlier_ratio = 0.25;
   int min_samples = 20;
   double min_param_dist = 0.16;  // ROS 2 归一化 L1 新颖度距离阈值
