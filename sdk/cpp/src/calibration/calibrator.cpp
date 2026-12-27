@@ -448,29 +448,32 @@ bool Calibrator::detect(
         }
       }
     } else {
-      // 入库 / 离线高精度模式：全分辨率检测
-      if (config_.use_sb_detector) {
-        found = cv::findChessboardCornersSB(
+      // 入库 / 离线高精度模式：优先快速经典检测 + 安全自适应 cornerSubPix，失败再回退 SB 鞍点检测
+      const int flags_fast =
+        cv::CALIB_CB_ADAPTIVE_THRESH | cv::CALIB_CB_NORMALIZE_IMAGE | cv::CALIB_CB_FAST_CHECK;
+      const int flags_fq =
+        cv::CALIB_CB_ADAPTIVE_THRESH | cv::CALIB_CB_NORMALIZE_IMAGE | cv::CALIB_CB_FILTER_QUADS;
+      found = cv::findChessboardCorners(gray, pattern_size_, corners, flags_fast);
+      if (!found) {
+        found = cv::findChessboardCorners(gray, pattern_size_, corners, flags_fq);
+      }
+      if (!found) {
+        found = cv::findChessboardCorners(
           gray, pattern_size_, corners,
-          cv::CALIB_CB_NORMALIZE_IMAGE | cv::CALIB_CB_EXHAUSTIVE | cv::CALIB_CB_ACCURACY);
+          cv::CALIB_CB_ADAPTIVE_THRESH | cv::CALIB_CB_NORMALIZE_IMAGE);
+      }
+      if (found) {
+        refine_corners(gray, corners);
+      } else if (config_.use_sb_detector) {
+        // 经典检测失败时回退 SB 鞍点检测（不再重复执行 cornerSubPix 以免退化精度）
+        found = cv::findChessboardCornersSB(
+          gray, pattern_size_, corners, cv::CALIB_CB_NORMALIZE_IMAGE | cv::CALIB_CB_ACCURACY);
         if (!found) {
           found = cv::findChessboardCornersSB(
             gray, pattern_size_, corners,
-            cv::CALIB_CB_NORMALIZE_IMAGE | cv::CALIB_CB_EXHAUSTIVE);
+            cv::CALIB_CB_NORMALIZE_IMAGE | cv::CALIB_CB_EXHAUSTIVE | cv::CALIB_CB_ACCURACY);
         }
         if (found) used_sb = true;
-      }
-      if (!found) {
-        const int flags_fq =
-          cv::CALIB_CB_ADAPTIVE_THRESH | cv::CALIB_CB_NORMALIZE_IMAGE | cv::CALIB_CB_FILTER_QUADS;
-        found = cv::findChessboardCorners(gray, pattern_size_, corners, flags_fq);
-        if (!found) {
-          found = cv::findChessboardCorners(
-            gray, pattern_size_, corners,
-            cv::CALIB_CB_ADAPTIVE_THRESH | cv::CALIB_CB_NORMALIZE_IMAGE);
-        }
-        // 仅在经典检测回退路径下调用 cornerSubPix；SB 已是鞍点亚像素，再次优化会退化精度
-        if (found) refine_corners(gray, corners);
       }
     }
   } else {
@@ -530,8 +533,9 @@ void Calibrator::refine_corners(const cv::Mat & img, std::vector<cv::Point2f> & 
   }
   int r = 5;
   if (min_dist < 1e8 && min_dist > 1.0) {
-    r = std::clamp(static_cast<int>(std::round(min_dist * 0.35)), 3, 15);
-    r = std::min(r, std::max(2, static_cast<int>(std::floor(min_dist * 0.45))));
+    // 较 ROS 2 的 ceil(0.5*min_dist) 更安全：避免大棋盘格边缘角点被误拉偏
+    r = std::clamp(static_cast<int>(std::round(min_dist * 0.28)), 3, 11);
+    r = std::min(r, std::max(2, static_cast<int>(std::floor(min_dist * 0.40))));
   }
 
   cv::cornerSubPix(
@@ -636,6 +640,7 @@ Progress Calibrator::progress() const
 
   double min_x = 1e9, max_x = -1e9, min_y = 1e9, max_y = -1e9;
   double min_s = 1e9, max_s = -1e9, max_sk = 0;
+  (void)min_s;
   for (const auto & s : samples_) {
     min_x = std::min(min_x, s.params.x);
     max_x = std::max(max_x, s.params.x);
@@ -647,13 +652,17 @@ Progress Calibrator::progress() const
   }
   p.x = std::min(1.0, (max_x - min_x) / kNeedX);
   p.y = std::min(1.0, (max_y - min_y) / kNeedY);
-  p.size = std::min(1.0, (max_s - min_s) / kNeedSize);
+  // 与 ROS 2 camera_calibration 一致：不奖励小尺寸（min_size=0）
+  p.size = std::min(1.0, max_s / kNeedSize);
   p.skew = std::min(1.0, max_sk / kNeedSkew);
 
   const bool all_quads = p.quadrant_counts[0] >= 1 && p.quadrant_counts[1] >= 1 &&
                          p.quadrant_counts[2] >= 1 && p.quadrant_counts[3] >= 1;
-  p.goodenough = p.x >= 1.0 && p.y >= 1.0 && p.size >= 1.0 && p.skew >= 1.0 &&
-                 p.n >= config_.min_samples && all_quads;
+  const bool full_coverage =
+    p.x >= 1.0 && p.y >= 1.0 && p.size >= 1.0 && p.skew >= 1.0 && all_quads;
+  // 与 ROS 2 一致：>= 40 帧且覆盖四象限即可触发 goodenough
+  const bool enough_diverse = (p.n >= 40) && all_quads;
+  p.goodenough = (p.n >= config_.min_samples) && (full_coverage || enough_diverse);
   return p;
 }
 
@@ -817,7 +826,7 @@ bool Calibrator::calibrate_camera()
     bool ok = false;
   };
 
-  auto solve_subset = [&](const std::vector<int> & active) -> SolveOut {
+  auto solve_subset = [&](const std::vector<int> & active, bool with_std_dev = false) -> SolveOut {
     SolveOut out;
     if (static_cast<int>(active.size()) < 4) return out;
 
@@ -912,7 +921,7 @@ bool Calibrator::calibrate_camera()
     if (config_.tilted_model) flags |= cv::CALIB_TILTED_MODEL;
 
     const auto criteria =
-      cv::TermCriteria(cv::TermCriteria::COUNT + cv::TermCriteria::EPS, 200, DBL_EPSILON);
+      cv::TermCriteria(cv::TermCriteria::COUNT + cv::TermCriteria::EPS, 60, 1e-8);
 
     cv::Mat std_dev_ext, std_dev_obj, per_view_cv;
     try {
@@ -920,16 +929,37 @@ bool Calibrator::calibrate_camera()
         std::vector<cv::Point3f> new_obj;
         cv::calibrateCameraRO(
           obj_pts, img_pts, img_size_, pattern_size_.width - 1, out.K, out.D, out.rvecs, out.tvecs,
-          new_obj, out.std_dev_intrinsics, std_dev_ext, std_dev_obj, per_view_cv, flags, criteria);
+          new_obj, out.std_dev_intrinsics, std_dev_ext, std_dev_obj, per_view_cv,
+          flags | cv::CALIB_USE_LU, criteria);
         out.new_obj_pts = new_obj.empty() ? base_obj : std::move(new_obj);
+      } else if (with_std_dev) {
+        cv::calibrateCamera(
+          obj_pts, img_pts, img_size_, out.K, out.D, out.rvecs, out.tvecs,
+          out.std_dev_intrinsics, std_dev_ext, per_view_cv, flags | cv::CALIB_USE_LU, criteria);
+        out.new_obj_pts = base_obj;
       } else {
         cv::calibrateCamera(
           obj_pts, img_pts, img_size_, out.K, out.D, out.rvecs, out.tvecs,
-          out.std_dev_intrinsics, std_dev_ext, per_view_cv, flags, criteria);
+          flags | cv::CALIB_USE_LU, criteria);
         out.new_obj_pts = base_obj;
       }
     } catch (const cv::Exception &) {
-      return out;
+      try {
+        if (use_ro && active.size() >= 10) {
+          std::vector<cv::Point3f> new_obj;
+          cv::calibrateCameraRO(
+            obj_pts, img_pts, img_size_, pattern_size_.width - 1, out.K, out.D, out.rvecs, out.tvecs,
+            new_obj, out.std_dev_intrinsics, std_dev_ext, std_dev_obj, per_view_cv, flags, criteria);
+          out.new_obj_pts = new_obj.empty() ? base_obj : std::move(new_obj);
+        } else {
+          cv::calibrateCamera(
+            obj_pts, img_pts, img_size_, out.K, out.D, out.rvecs, out.tvecs,
+            out.std_dev_intrinsics, std_dev_ext, per_view_cv, flags, criteria);
+          out.new_obj_pts = base_obj;
+        }
+      } catch (const cv::Exception &) {
+        return out;
+      }
     }
 
     out.K.convertTo(out.K, CV_64F);
