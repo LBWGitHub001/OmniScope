@@ -5,6 +5,7 @@ import { useSSE } from "../../shared/useSSE";
 import { useInstance } from "../../shared/instance";
 import { DebugWorkbench } from "../../shared/workbench/DebugWorkbench";
 import type { DataBus } from "../../shared/workbench/types";
+import { HotTunePanel } from "./HotTunePanel";
 
 /// 通用 XY 曲线约定：plot 消息中值为对象且含 x/y 等长数值数组 → 一条 XY 曲线，键名即通道名
 /// 频域发布为典型用法（x=频率Hz, y=幅度, meta={xlabel,kind,fs}）
@@ -99,6 +100,7 @@ export function WatchPage() {
   const [port, setPort] = useState(0);
   const [robots, setRobots] = useState<{ name: string; ip: string; data_port: number }[]>([]);
   const [manual, setManual] = useState("");
+  const [hotTuneOpen, setHotTuneOpen] = useState(false);
   const busRef = useRef<DataBus | null>(null);
   const [running, setRunning] = useState(!!initialSender);
 
@@ -180,7 +182,19 @@ export function WatchPage() {
         <strong>Watch</strong>
         <span className="mono">{selected || "未选择车辆"}{port ? ` · UDP ${port}` : ""} · {state}</span>
         {err && <span className="err-text">{err}</span>}
-        <button type="button" className="ghost" onClick={() => busRef.current?.clear()}>
+        <button
+          type="button"
+          className={hotTuneOpen ? "" : "ghost"}
+          disabled={!selected}
+          onClick={() => setHotTuneOpen((v) => !v)}
+        >
+          热调参
+        </button>
+        <button
+          type="button"
+          className="ghost"
+          onClick={() => busRef.current?.clear()}
+        >
           清除
         </button>
         <button type="button" className="ghost" onClick={() => busRef.current?.resetView()}>
@@ -206,7 +220,7 @@ export function WatchPage() {
           启动
         </button>
       </div>
-      <div className="feature-body fill">
+      <div className="feature-body fill" style={{ display: "flex", minHeight: 0 }}>
         {!selected && (
           <div className="pick-pane">
             <div className="sec-label">选择车辆</div>
@@ -234,6 +248,13 @@ export function WatchPage() {
           </div>
         )}
         <DebugWorkbench busOut={onBus} imageSubscribe={imageSubscribe} />
+        {hotTuneOpen && selected && (
+          <HotTunePanel
+            instBase={inst.base}
+            selected={selected}
+            onClose={() => setHotTuneOpen(false)}
+          />
+        )}
       </div>
     </div>
   );
