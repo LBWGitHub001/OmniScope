@@ -1,4 +1,4 @@
-"""Unified Hub app — one HTTP port, per-page feature threads, SPA."""
+"""Unified Hub app — one HTTP port, per-page feature threads, SPA, node proxy."""
 
 from __future__ import annotations
 
@@ -8,13 +8,18 @@ import time
 from ..features.registry import KINDS, FeatureRegistry
 from ..http.httputil import STATIC_UI_DIR, open_browser
 from ..http.shell import Shell
+from ..nodes import NodeRegistry
+from ..proxy import attach_nodes_proxy
 from ..sources.fleet import fleet
 
 
 def run(host="0.0.0.0", port=8080, no_browser=False, open_path="/"):
     registry = FeatureRegistry()
+    nodes = NodeRegistry()
     shell = Shell(name="hub")
     registry.attach(shell)
+    attach_nodes_proxy(shell, nodes)
+    nodes.start()
     fleet.attach(shell)
     fleet.start()
     shell.page("/calibrate.html", "calibrate.html")
@@ -40,6 +45,7 @@ def run(host="0.0.0.0", port=8080, no_browser=False, open_path="/"):
 
     def _stop():
         registry.stop_all()
+        nodes.stop()
         fleet.stop()
 
     return shell.serve(httpd, threaded=False, on_stop=_stop)

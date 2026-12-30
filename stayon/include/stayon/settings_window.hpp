@@ -1,13 +1,10 @@
 #ifndef STAYON_SETTINGS_WINDOW_HPP_
 #define STAYON_SETTINGS_WINDOW_HPP_
 
-#include "stayon/config.hpp"
-
 #include <QWidget>
 
 class QLabel;
 class QLineEdit;
-class QListWidget;
 class QPlainTextEdit;
 
 namespace stayon
@@ -15,7 +12,7 @@ namespace stayon
 
 class Core;
 
-/// 托盘点开的设置窗：左侧配置，右侧运行日志。关窗只隐藏。
+/// 车端本地机器人参数调节窗口：加载、编辑、校验、保存与查看日志。关窗仅隐藏到托盘。
 class SettingsWindow : public QWidget
 {
   Q_OBJECT
@@ -31,16 +28,18 @@ protected:
 
 private slots:
   void OnSaveMachine();
-  void OnWake();
-  void OnSleep();
+  void OnReloadParams();
+  void OnValidateParams();
+  void OnSaveParams();
   void OnLogLine(const QString & line);
 
 private:
   Core * core_;
-  QLabel * logo_ = nullptr;
-  QLabel * mode_ = nullptr;
   QLineEdit * machine_ = nullptr;
-  QListWidget * recipes_ = nullptr;
+  QLabel * param_path_ = nullptr;
+  QLabel * status_ = nullptr;
+  QLabel * pty_count_ = nullptr;
+  QPlainTextEdit * editor_ = nullptr;
   QPlainTextEdit * log_ = nullptr;
 };
 

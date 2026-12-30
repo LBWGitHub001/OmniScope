@@ -2,8 +2,7 @@
   "machine": "nuc",
   "hello_port": 16999,
   "api_port": 16080,
+  "ws_port": 16081,
   "hello_hz": 0.5,
-  "session_idle_s": 300,
-  "param_binding": "~/.config/omniscope/binding.json",
-  "recipes": []
+  "param_binding": "~/.config/omniscope/binding.json"
 }

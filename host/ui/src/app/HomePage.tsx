@@ -1,5 +1,9 @@
 import { useEffect, useState } from "react";
 import { useParams, useSearchParams } from "react-router-dom";
+import { AddMachineModal } from "../features/nodes/AddMachineModal";
+import { NodeSidebar, type NodeInfo } from "../features/nodes/NodeSidebar";
+import { ParamManagerPage } from "../features/nodes/ParamManagerPage";
+import { RemoteTerminalPage } from "../features/nodes/RemoteTerminalPage";
 import { FEATURE_MODULES } from "../features/registry";
 import { featureStatus, getJson, listInstances, openFeature } from "../shared/api";
 import { InstanceProvider } from "../shared/instance";
@@ -30,6 +34,12 @@ const HOME_TOOLS = FEATURE_MODULES.filter((m) => m.id !== "watch");
 export function HomePage() {
   const [rows, setRows] = useState<Row[]>([]);
   const [robots, setRobots] = useState<Robot[]>([]);
+  const [nodes, setNodes] = useState<NodeInfo[]>([
+    { id: "local", name: "本机", host: "127.0.0.1", api_port: 16080, ws_port: 16081, online: true, source: "local" },
+  ]);
+  const [selectedNodeId, setSelectedNodeId] = useState("local");
+  const [tab, setTab] = useState<"params" | "terminal" | "omniscope">("params");
+  const [addOpen, setAddOpen] = useState(false);
   const [err, setErr] = useState("");
   const [manual, setManual] = useState("");
   const [hubOnline, setHubOnline] = useState<boolean | null>(null);
@@ -38,13 +48,17 @@ export function HomePage() {
     let dead = false;
     const tick = async () => {
       try {
-        const [instances, discovered] = await Promise.all([
+        const [instances, discovered, nodeResp] = await Promise.all([
           listInstances(),
           getJson<{ robots: Robot[] }>("/api/robots"),
+          getJson<{ nodes: NodeInfo[] }>("/api/nodes").catch(() => ({ nodes: [] as NodeInfo[] })),
         ]);
         if (dead) return;
         setRows(instances.instances || []);
         setRobots(discovered.robots || []);
+        if (nodeResp.nodes && nodeResp.nodes.length > 0) {
+          setNodes(nodeResp.nodes);
+        }
         setHubOnline(true);
       } catch {
         if (!dead) setHubOnline(false);
@@ -57,6 +71,26 @@ export function HomePage() {
       clearInterval(timer);
     };
   }, []);
+
+  const addSaved = async (name: string, host: string, apiPort: number, wsPort: number) => {
+    const resp = await fetch("/api/nodes/saved", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ name, host, api_port: apiPort, ws_port: wsPort }),
+    });
+    if (!resp.ok) throw new Error(await resp.text());
+    const data = await getJson<{ nodes: NodeInfo[] }>("/api/nodes");
+    if (data.nodes) setNodes(data.nodes);
+  };
+
+  const deleteSaved = async (savedId: string) => {
+    await fetch(`/api/nodes/saved/${encodeURIComponent(savedId)}`, { method: "DELETE" });
+    const data = await getJson<{ nodes: NodeInfo[] }>("/api/nodes");
+    if (data.nodes) setNodes(data.nodes);
+    if (selectedNodeId === savedId) setSelectedNodeId("local");
+  };
+
+  const selectedNode = nodes.find((n) => n.id === selectedNodeId) || nodes[0];
 
   const open = async (feature: string, config: Record<string, unknown> = {}) => {
     setErr("");
@@ -87,10 +121,35 @@ export function HomePage() {
     else open("watch", { sender: name });
   };
 
-  const status = hubOnline === false ? "Hub 离线" : rows.length ? `${rows.length} 个页面` : "无打开页面";
+  const status = hubOnline === false ? "离线" : `${selectedNode.name} · ${selectedNode.host}`;
 
   return (
-    <AppShell title="Host" status={status} statusTone={hubOnline === false ? "error" : "neutral"}>
+    <AppShell title={selectedNode.id === "local" ? `${selectedNode.name} (本机)` : selectedNode.name} status={status} statusTone={hubOnline === false ? "error" : "ok"}>
+      <div style={{ display: "flex", minHeight: "calc(100vh - 52px)", width: "100%" }}>
+        <NodeSidebar
+          nodes={nodes}
+          selectedId={selectedNode.id}
+          onSelect={(id) => setSelectedNodeId(id)}
+          onOpenAdd={() => setAddOpen(true)}
+          onDeleteSaved={deleteSaved}
+        />
+        <div style={{ flex: 1, display: "flex", flexDirection: "column", minWidth: 0 }}>
+          <div style={{ display: "flex", gap: 6, padding: "10px 16px", borderBottom: "1px solid #262c3a", background: "#141821" }}>
+            <button type="button" className={tab === "params" ? "" : "ghost"} onClick={() => setTab("params")}>
+              参数管理
+            </button>
+            <button type="button" className={tab === "terminal" ? "" : "ghost"} onClick={() => setTab("terminal")}>
+              远程终端
+            </button>
+            <button type="button" className={tab === "omniscope" ? "" : "ghost"} onClick={() => setTab("omniscope")}>
+              OmniScope 本体
+            </button>
+          </div>
+          {tab === "params" && (
+            <ParamManagerPage node={selectedNode} onGuideConnect={() => setAddOpen(true)} />
+          )}
+          {tab === "terminal" && <RemoteTerminalPage node={selectedNode} />}
+          {tab === "omniscope" && (
       <div className="home">
         <header className="page-head">
           <h1>调试入口</h1>
@@ -182,6 +241,10 @@ export function HomePage() {
           </section>
         )}
       </div>
+          )}
+        </div>
+      </div>
+      <AddMachineModal open={addOpen} onClose={() => setAddOpen(false)} onAdd={addSaved} />
     </AppShell>
   );
 }

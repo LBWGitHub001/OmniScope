@@ -1,4 +1,4 @@
-"""HTTP shell: static files, SSE, and a route table for source plugins."""
+"""HTTP shell: static files, SSE, REST (GET/POST/PUT/DELETE), and WebSocket upgrade routes."""
 
 import sys
 import threading
@@ -20,6 +20,7 @@ class Shell:
         self._pages = {}
         self._exact = {}
         self._prefixes = []
+        self._ws_prefixes = []
 
     def page(self, path, html_name):
         self._pages[path] = html_name
@@ -33,13 +34,13 @@ class Shell:
                 self._exact[(method, path)] = fn
         self._prefixes.sort(key=lambda item: len(item[1]), reverse=True)
 
+    def ws_route(self, prefix, fn):
+        """注册 WebSocket Upgrade 前缀路由。"""
+        self._ws_prefixes.append((prefix, fn))
+        self._ws_prefixes.sort(key=lambda item: len(item[0]), reverse=True)
+
     def unroute(self, prefix):
-        """卸掉某个实例前缀下的精确路由和前缀路由。
-
-        只匹配 ``prefix`` 本身或以 ``prefix/`` 开头的路径，避免误删更长的实例 id。
-
-        @param prefix: 例如 ``/api/i/<id>``。
-        """
+        """卸掉某个实例前缀下的精确路由和前缀路由。"""
         prefix = (prefix or "").rstrip("/")
         if not prefix:
             return
@@ -109,10 +110,25 @@ class Shell:
                 self.wfile.write(body)
 
             def do_GET(self):
+                if (self.headers.get("Upgrade") or "").lower() == "websocket":
+                    parsed = urlparse(self.path)
+                    path = parsed.path
+                    self.route_path = path
+                    self.query = parse_qs(parsed.query)
+                    for prefix, fn in shell._ws_prefixes:
+                        if path.startswith(prefix):
+                            fn(self)
+                            return
                 self._dispatch("GET")
 
             def do_POST(self):
                 self._dispatch("POST")
+
+            def do_PUT(self):
+                self._dispatch("PUT")
+
+            def do_DELETE(self):
+                self._dispatch("DELETE")
 
             def _dispatch(self, method):
                 parsed = urlparse(self.path)
@@ -121,7 +137,7 @@ class Shell:
                 self.query = parse_qs(parsed.query)
                 self.body = b""
                 self.body_length = 0
-                if method == "POST":
+                if method in ("POST", "PUT", "DELETE"):
                     n = int(self.headers.get("Content-Length") or 0)
                     self.body_length = n
                     if 0 < n <= _MAX_BUFFERED_POST:
@@ -143,7 +159,7 @@ class Shell:
                         fn(self)
                         return
 
-                if method == "POST" and not self.body and self.body_length:
+                if method in ("POST", "PUT", "DELETE") and not self.body and self.body_length:
                     left = self.body_length
                     while left > 0:
                         chunk = self.rfile.read(min(1024 * 1024, left))
@@ -158,10 +174,8 @@ class Shell:
             def do_OPTIONS(self):
                 self.send_response(204)
                 self.send_header("Access-Control-Allow-Origin", "*")
-                self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
+                self.send_header("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS")
                 self.send_header("Access-Control-Allow-Headers", "Content-Type")
                 self.end_headers()
 
         return Handler
-
-      

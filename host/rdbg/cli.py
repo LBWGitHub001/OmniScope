@@ -160,7 +160,13 @@ def _run_param_edit():
             os.makedirs(backup_dir, exist_ok=True)
             stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
             shutil.copy2(target, os.path.join(backup_dir, f"robot.{stamp}.yaml"))
-        os.replace(tmp_path, target)
+        from .proxy import acquire_file_lock, release_file_lock
+        lock_fd = None
+        try:
+            lock_fd = acquire_file_lock(target, timeout_s=2.0)
+            os.replace(tmp_path, target)
+        finally:
+            release_file_lock(lock_fd)
         print(f"[omniscope] Saved & validated: {target}")
         return 0
     finally:

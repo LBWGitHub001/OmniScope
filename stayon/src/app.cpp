@@ -21,52 +21,45 @@ bool App::Start()
   }
   window_ = new SettingsWindow(&core_);
   menu_ = new QMenu;
-  mode_action_ = menu_->addAction(QStringLiteral("状态：休眠"));
-  mode_action_->setEnabled(false);
+  pty_action_ = menu_->addAction(QStringLiteral("活跃 PTY：0"));
+  pty_action_->setEnabled(false);
   menu_->addSeparator();
-  QAction * open = menu_->addAction(QStringLiteral("打开设置"));
-  QAction * wake = menu_->addAction(QStringLiteral("唤起"));
-  QAction * sleep = menu_->addAction(QStringLiteral("休眠"));
+  QAction * open = menu_->addAction(QStringLiteral("打开参数调节"));
   menu_->addSeparator();
   QAction * quit = menu_->addAction(QStringLiteral("退出 Stayon"));
   connect(open, &QAction::triggered, this, &App::ShowSettings);
-  connect(wake, &QAction::triggered, &core_, [this]() { core_.Wake(); });
-  connect(sleep, &QAction::triggered, &core_, &Core::Sleep);
   connect(quit, &QAction::triggered, this, &App::OnQuit);
 
-  tray_ = new QSystemTrayIcon(this);
+  const QIcon icon(QStringLiteral(":/stayon/logo.png"));
+  QApplication::setWindowIcon(icon);
+  window_->setWindowIcon(icon);
+
+  tray_ = new QSystemTrayIcon(icon, this);
   tray_->setContextMenu(menu_);
-  tray_->setToolTip(QStringLiteral("Stayon"));
   connect(tray_, &QSystemTrayIcon::activated, this, &App::OnTrayActivated);
-  connect(&core_, &Core::modeChanged, this, &App::OnModeChanged);
-  ApplyModeIcon(core_.mode());
+  connect(&core_, &Core::ptyChanged, this, &App::UpdateTooltip);
+  UpdateTooltip();
+
   if (QSystemTrayIcon::isSystemTrayAvailable()) {
     tray_->show();
   } else {
-    // GNOME 等环境可能没有托盘；退化为常驻设置窗，关窗仍只隐藏。
     ShowSettings();
   }
   return true;
 }
 
-void App::ApplyModeIcon(Mode mode)
+void App::UpdateTooltip()
 {
-  const bool wake = mode == Mode::kWake;
-  const QString path = wake ? QStringLiteral(":/stayon/logo.png")
-                            : QStringLiteral(":/stayon/logo-sleep.png");
-  const QIcon icon(path);
-  tray_->setIcon(icon);
-  if (window_) window_->setWindowIcon(icon);
-  QApplication::setWindowIcon(icon);
-  if (mode_action_) {
-    mode_action_->setText(wake ? QStringLiteral("状态：唤起")
-                               : QStringLiteral("状态：休眠"));
+  const int n = core_.pty()->ActiveCount();
+  if (pty_action_) {
+    pty_action_->setText(QStringLiteral("活跃 PTY：%1").arg(n));
   }
-  tray_->setToolTip(wake ? QStringLiteral("Stayon · 唤起")
-                         : QStringLiteral("Stayon · 休眠"));
+  if (tray_) {
+    tray_->setToolTip(QStringLiteral("Stayon · %1 · PTY %2")
+                          .arg(core_.config()->machine())
+                          .arg(n));
+  }
 }
-
-void App::OnModeChanged(Mode mode) { ApplyModeIcon(mode); }
 
 void App::OnTrayActivated(QSystemTrayIcon::ActivationReason reason)
 {
@@ -88,9 +81,8 @@ void App::OnQuit()
 {
   const auto ret = QMessageBox::question(
       window_, QStringLiteral("退出 Stayon"),
-      QStringLiteral("退出后这台机器将从发现里消失。确定？"));
+      QStringLiteral("退出后本机将停止参数服务并关闭所有远程 PTY 会话。确定？"));
   if (ret != QMessageBox::Yes) return;
-  core_.Sleep();
   QApplication::quit();
 }
 
