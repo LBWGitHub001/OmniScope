@@ -121,6 +121,7 @@ OmniScope/
 
 ### 7. 会话录放与离线转码 (.rlog RMBag Replay & Dump)
 - 高性能二进制记录引擎，纳秒级对齐。
+- 支持 `omniscope::cache(...)` 离线缓存通道：自动写入 `"_cache": true`，仅落盘到 `.rlog`（不发 UDP、不在 Watch/Replay 中画曲线），供离线推算工具无损读取。
 - 支持时间轴回放与一键转码导出为 CSV / MP4 视频。
 
 ---
@@ -216,6 +217,9 @@ int main() {
 
     // 2. 实时打印波形 (极简一行)
     omniscope::plot({{"yaw_deg", 18.5}, {"pitch_deg", -4.2}});
+
+    // 2.1 离线缓存：仅写 .rlog，不发 UDP、不画曲线
+    omniscope::cache({{"ekf_P_yaw", 0.01}, {"nis", 1.23}});
 
     // 3. 实时输出分级日志
     omniscope::info("Target acquired: dist={:.2f}m", 2.34);

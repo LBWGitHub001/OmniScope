@@ -107,6 +107,12 @@ int main() {
         {"speed", 28.0}
     });
 
+    // 2.1 离线缓存：仅写入 .rlog，不发 UDP、不画曲线（用于离线推算/回放）
+    omniscope::cache({
+        {"ekf_P_yaw", 0.01},
+        {"nis", 1.23}
+    });
+
     // 3. 结构化日志打印（原生支持 fmt 占位符）
     omniscope::info("Armor detected at distance: {:.2f}m", 3.45);
     omniscope::warn("Approaching gimbal limit: angle={:.1f}deg", 48.5);

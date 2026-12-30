@@ -12,7 +12,7 @@
 - [2. 核心功能](#2-核心功能)
 - [3. API 参考](#3-api-参考)
   - [3.1 生命周期与配置](#31-生命周期与配置)
-  - [3.2 遥测波形 plot](#32-遥测波形-plot)
+  - [3.2 遥测波形 plot 与离线缓存 cache](#32-遥测波形-plot-与离线缓存-cache)
   - [3.3 分级日志 log / info / warn / error / debug](#33-分级日志-log--info--warn--error--debug)
   - [3.4 3D 标记 Marker 与 plot_marker](#34-3d-标记-marker-与-plot_marker)
   - [3.5 图像推流 plot_image](#35-图像推流-plot_image)
@@ -35,6 +35,7 @@
 | 调用 | 通路 |
 |---|---|
 | `plot` / `log` | 本地异步 `.rlog` 落盘优先（disk-first）+ 局域网非阻塞 UDP 单播（队首中继） |
+| `cache` | 仅本地异步 `.rlog` 落盘（自动注入 `"_cache": true`）；不发 UDP，不在 Watch / Replay 中绘制曲线，供离线推算工具无损读取 |
 | `plot_image` | 按 `meta.name` 相位锁帧率 → 本地 `.rlog` 保持配置参数；仅当有队首且 Host 订阅时按自适应档位双路编码并经非阻塞 UDP 分片发送 |
 | `init(enable_remote=true)` | 自动 Beacon 广播（含可选 `feature` 字段，`beacon_port` 默认 15999），Host 门户自动发现本节点 |
 
@@ -54,7 +55,7 @@
 
 ## 2. 核心功能
 
-1. **遥测波形**：`plot({{"yaw", 12.5}, ...})` 一行上报多通道浮点曲线，前端示波器最高 200Hz。
+1. **遥测波形与离线缓存**：`plot({{"yaw", 12.5}, ...})` 上报实时曲线（前端示波器最高 200Hz）；`cache({{"ekf_P_x", 0.01}, ...})` 仅异步写入 `.rlog`，不占 UDP 带宽、不画曲线，供离线推算与回放使用。
 2. **结构化日志**：`DEBUG / INFO / WARN / ERROR` 四级，支持 `fmt` 占位符格式化，前端虚拟化控制台实时过滤检索。
 3. **3D 空间标记**：箭头、立方体、轨迹折线、点云、面向相机文本等 11 种图元，前端 60 FPS 就地更新。
 4. **图像推流**：`cv::Mat` 直接上报，自动限频 + JPEG 压缩，支持 HUD 元数据注入。
@@ -156,7 +157,7 @@ static RemoteLogger & RemoteLogger::instance();
 
 取全局单例。需要直接调用未在 `omniscope::` 自由函数中暴露的方法（如 `poll_calib_cmd`）时使用。
 
-### 3.2 遥测波形 plot
+### 3.2 遥测波形 plot 与离线缓存 cache
 
 ---
 
@@ -198,6 +199,35 @@ omniscope::plot(msg);
 - `meta` 可选：`xlabel` 为 x 轴单位标签；`kind="spectrum"` 提示前端按频谱展示（默认开启 dB 纵轴与最高峰标注）
 - 数字值照旧进入时域曲线，与 XY 曲线互不干扰
 - Watch 页将面板类型切换为「XY 曲线」即可选择对应通道查看
+
+#### `omniscope::cache`
+
+```cpp
+void omniscope::cache(const nlohmann::json & data);
+void omniscope::cache(const nlohmann::json & data, uint64_t t_mark_ns);
+```
+
+与 `plot` 并列的**离线缓存**接口，用于保存仅供离线推算/回放使用、不需要在示波器上实时画曲线的高维数据（如 EKF 协方差对角线、IMM 诊断、卡方/残差、原始四元数与底盘加速度等）。
+
+**与 `omniscope::plot` 的区别**
+
+| 特性 | `omniscope::plot` | `omniscope::cache` |
+|---|---|---|
+| 本地 `.rlog` 落盘 | 写入 | 写入（自动附加 `"_cache": true`） |
+| UDP 实时推送 / Watch 曲线 | 发送并绘制 | **不发送**（零无线带宽开销） |
+| Replay 曲线视图 | 绘制 | **自动跳过**（`session.py` 过滤 `_cache`） |
+| `enable_local == false` 时 | 仍可走 UDP | 直接短路返回，零序列化开销 |
+| 离线读取（`iter_records` / `RlogFileReader`） | 可读 | 完整无损可读 |
+
+**Example**
+
+```cpp
+// 实时只画关键观测曲线
+omniscope::plot({{"target_yaw", yaw}, {"target_yaw_vel", w}});
+
+// 协方差与诊断量仅写入 .rlog，不画曲线
+omniscope::cache({{"ekf_P_yaw", p_yaw}, {"nis", nis}, {"gimbal_qw", q.w()}});
+```
 
 ### 3.3 分级日志 log / info / warn / error / debug
 
