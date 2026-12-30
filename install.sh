@@ -15,6 +15,7 @@ TARGET_PATH=""
 TEMPLATE_PATH=""
 CHECKER_BIN=""
 BACKUP_DIR=""
+INSTALL_STAYON=1
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
@@ -22,8 +23,9 @@ while [[ $# -gt 0 ]]; do
     --template) TEMPLATE_PATH="${2:-}"; shift 2 ;;
     --checker) CHECKER_BIN="${2:-}"; shift 2 ;;
     --backup-dir) BACKUP_DIR="${2:-}"; shift 2 ;;
+    --no-stayon) INSTALL_STAYON=0; shift ;;
     -h|--help)
-      echo "Usage: ./install.sh [--target <path>] [--template <path>] [--checker <bin>] [--backup-dir <dir>]"
+      echo "Usage: ./install.sh [--target <path>] [--template <path>] [--checker <bin>] [--backup-dir <dir>] [--no-stayon]"
       exit 0
       ;;
     *)
@@ -82,3 +84,28 @@ case ":${PATH}:" in
     echo "  export PATH=\"${BIN_DIR}:\$PATH\""
     ;;
 esac
+
+if [[ "${INSTALL_STAYON}" -eq 1 ]]; then
+  IS_UBUNTU=0
+  if [[ "$(uname -s)" == "Linux" && -f /etc/os-release ]]; then
+    if grep -qE '^ID=("?)ubuntu\1$' /etc/os-release; then
+      IS_UBUNTU=1
+    fi
+  fi
+
+  if [[ "${IS_UBUNTU}" -eq 1 && -f "${SCRIPT_DIR}/stayon/CMakeLists.txt" ]]; then
+    STAYON_SRC="${SCRIPT_DIR}/stayon"
+    STAYON_BUILD="${STAYON_SRC}/build"
+    echo "[install] Ubuntu detected; building and installing stayon-sliver..."
+    cmake -S "${STAYON_SRC}" -B "${STAYON_BUILD}"
+    cmake --build "${STAYON_BUILD}" -j"$(nproc)"
+    if [[ ${EUID} -ne 0 ]]; then
+      sudo cmake --install "${STAYON_BUILD}"
+    else
+      cmake --install "${STAYON_BUILD}"
+    fi
+    echo "[install] stayon-sliver installed."
+  else
+    echo "[install] Non-Ubuntu OS detected; skipping stayon installation."
+  fi
+fi

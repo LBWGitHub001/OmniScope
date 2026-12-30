@@ -22,7 +22,7 @@ export function NodeSidebar({ nodes, selectedId, onSelect, onOpenAdd, onDeleteSa
   return (
     <aside
       style={{
-        width: 240,
+        width: 210,
         borderRight: "1px solid #262c3a",
         padding: 12,
         display: "flex",
@@ -30,6 +30,7 @@ export function NodeSidebar({ nodes, selectedId, onSelect, onOpenAdd, onDeleteSa
         gap: 8,
         background: "#12151d",
         flexShrink: 0,
+        overflowY: "auto",
       }}
     >
       <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 4 }}>

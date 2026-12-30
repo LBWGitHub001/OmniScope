@@ -13,8 +13,7 @@ namespace stayon
 
 class Core;
 
-/// 0.5 Hz 局域网 hello，并应答 stayon.who。明文，不当控制面。
-/// Debug（`STAYON_LOOPBACK`）才会把 hello 单播到 127.0.0.1。
+/// 周期性 UDP 广播 stayon.hello（含各物理网卡子网广播与本机回环），并应答 stayon.who。
 class Presence : public QObject
 {
   Q_OBJECT
@@ -22,7 +21,6 @@ class Presence : public QObject
 public:
   explicit Presence(Core * core, QObject * parent = nullptr);
 
-  /// 绑定 hello 口并开始周期广播。
   bool Start();
   void Stop();
 
@@ -31,7 +29,7 @@ private slots:
   void OnReadyRead();
 
 private:
-  QByteArray MakeHello() const;
+  QByteArray MakeHello(const QString & ip_override = QString()) const;
   QString LocalIpv4() const;
   void SendTo(const QHostAddress & addr, quint16 port, const QByteArray & payload);
 

@@ -119,17 +119,24 @@ export function RemoteTerminalPage({ node }: { node: NodeInfo }) {
       }
     });
     const onResize = () => {
-      fit.fit();
+      try {
+        fit.fit();
+      } catch {
+        return;
+      }
       if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
         wsRef.current.send(JSON.stringify({ type: "resize", cols: term.cols, rows: term.rows }));
       }
     };
     window.addEventListener("resize", onResize);
+    const ro = new ResizeObserver(() => onResize());
+    if (containerRef.current) ro.observe(containerRef.current);
 
     return () => {
       closed = true;
       if (reconnectTimer) window.clearTimeout(reconnectTimer);
       window.removeEventListener("resize", onResize);
+      ro.disconnect();
       dataSub.dispose();
       wsRef.current?.close();
       term.dispose();
@@ -137,22 +144,23 @@ export function RemoteTerminalPage({ node }: { node: NodeInfo }) {
   }, [node.id, activeId]);
 
   return (
-    <div style={{ display: "flex", flexDirection: "column", height: "100%", padding: 12, gap: 8 }}>
-      <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
-        <button type="button" onClick={createSession}>
-          新建终端
+    <div style={{ display: "flex", flexDirection: "column", flex: 1, minHeight: 0, padding: 10, gap: 8, overflow: "hidden" }}>
+      <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap", flexShrink: 0 }}>
+        <span style={{ fontSize: 12, color: "#8c96ab", fontWeight: 600, marginRight: 4 }}>远程终端</span>
+        <button type="button" onClick={createSession} style={{ fontSize: 12, padding: "4px 10px" }}>
+          + 新建
         </button>
         {sessions.map((s) => (
-          <div key={s.id} style={{ display: "flex", alignItems: "center", gap: 4 }}>
+          <div key={s.id} style={{ display: "flex", alignItems: "center", gap: 2 }}>
             <button
               type="button"
               className={s.id === activeId ? "" : "ghost"}
               onClick={() => setActiveId(s.id)}
-              style={{ fontSize: 12 }}
+              style={{ fontSize: 12, padding: "3px 8px" }}
             >
               {s.id} {s.alive ? "" : `(exit ${s.exit_code})`}
             </button>
-            <button type="button" className="ghost danger" style={{ fontSize: 11, padding: "2px 6px" }} onClick={() => deleteSession(s.id)}>
+            <button type="button" className="ghost danger" style={{ fontSize: 11, padding: "2px 5px" }} onClick={() => deleteSession(s.id)}>
               ×
             </button>
           </div>
@@ -163,7 +171,7 @@ export function RemoteTerminalPage({ node }: { node: NodeInfo }) {
         ref={containerRef}
         style={{
           flex: 1,
-          minHeight: 420,
+          minHeight: 0,
           borderRadius: 6,
           overflow: "hidden",
           border: "1px solid #2c3545",

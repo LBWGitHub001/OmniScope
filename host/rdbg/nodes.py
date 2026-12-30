@@ -70,13 +70,27 @@ class NodeRegistry:
             except OSError:
                 pass
         try:
+            sock.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
+        except OSError:
+            pass
+        try:
             sock.bind(("0.0.0.0", self.hello_port))
         except OSError:
             sock.close()
             return
         sock.settimeout(0.5)
+        who_payload = json.dumps({"kind": "stayon.who"}).encode("utf-8")
+        last_who = 0.0
         try:
             while not self._stop.is_set():
+                now = time.monotonic()
+                if now - last_who >= 5.0:
+                    last_who = now
+                    for dest in ("255.255.255.255", "127.0.0.1"):
+                        try:
+                            sock.sendto(who_payload, (dest, self.hello_port))
+                        except OSError:
+                            pass
                 try:
                     raw, addr = sock.recvfrom(4096)
                 except socket.timeout:
@@ -89,7 +103,10 @@ class NodeRegistry:
                     continue
                 if msg.get("kind") != "stayon.hello":
                     continue
-                ip = str(msg.get("ip") or addr[0])
+                src_ip = addr[0] if addr and addr[0] not in ("127.0.0.1", "0.0.0.0", "") else ""
+                ip = str(src_ip or msg.get("ip") or "")
+                if not ip or ip == "127.0.0.1":
+                    continue
                 api_port = int(msg.get("api") or DEFAULT_API_PORT)
                 ws_port = int(msg.get("ws") or DEFAULT_WS_PORT)
                 name = str(msg.get("machine") or ip)

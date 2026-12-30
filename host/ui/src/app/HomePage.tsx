@@ -38,7 +38,7 @@ export function HomePage() {
     { id: "local", name: "本机", host: "127.0.0.1", api_port: 16080, ws_port: 16081, online: true, source: "local" },
   ]);
   const [selectedNodeId, setSelectedNodeId] = useState("local");
-  const [tab, setTab] = useState<"params" | "terminal" | "omniscope">("params");
+  const [splitPct, setSplitPct] = useState(50);
   const [addOpen, setAddOpen] = useState(false);
   const [err, setErr] = useState("");
   const [manual, setManual] = useState("");
@@ -123,9 +123,27 @@ export function HomePage() {
 
   const status = hubOnline === false ? "离线" : `${selectedNode.name} · ${selectedNode.host}`;
 
+  const startSplitDrag = (ev: React.MouseEvent<HTMLDivElement>) => {
+    const rightPane = ev.currentTarget.parentElement;
+    if (!rightPane) return;
+    ev.preventDefault();
+    const onMove = (moveEv: MouseEvent) => {
+      const rect = rightPane.getBoundingClientRect();
+      if (rect.height <= 0) return;
+      const pct = ((moveEv.clientY - rect.top) / rect.height) * 100;
+      setSplitPct(Math.max(20, Math.min(80, pct)));
+    };
+    const onUp = () => {
+      window.removeEventListener("mousemove", onMove);
+      window.removeEventListener("mouseup", onUp);
+    };
+    window.addEventListener("mousemove", onMove);
+    window.addEventListener("mouseup", onUp);
+  };
+
   return (
     <AppShell title={selectedNode.id === "local" ? `${selectedNode.name} (本机)` : selectedNode.name} status={status} statusTone={hubOnline === false ? "error" : "ok"}>
-      <div style={{ display: "flex", minHeight: "calc(100vh - 52px)", width: "100%" }}>
+      <div style={{ display: "flex", height: "calc(100vh - 52px)", width: "100%", overflow: "hidden" }}>
         <NodeSidebar
           nodes={nodes}
           selectedId={selectedNode.id}
@@ -133,26 +151,20 @@ export function HomePage() {
           onOpenAdd={() => setAddOpen(true)}
           onDeleteSaved={deleteSaved}
         />
-        <div style={{ flex: 1, display: "flex", flexDirection: "column", minWidth: 0 }}>
-          <div style={{ display: "flex", gap: 6, padding: "10px 16px", borderBottom: "1px solid #262c3a", background: "#141821" }}>
-            <button type="button" className={tab === "params" ? "" : "ghost"} onClick={() => setTab("params")}>
-              参数管理
-            </button>
-            <button type="button" className={tab === "terminal" ? "" : "ghost"} onClick={() => setTab("terminal")}>
-              远程终端
-            </button>
-            <button type="button" className={tab === "omniscope" ? "" : "ghost"} onClick={() => setTab("omniscope")}>
-              OmniScope 本体
-            </button>
-          </div>
-          {tab === "params" && (
-            <ParamManagerPage node={selectedNode} onGuideConnect={() => setAddOpen(true)} />
-          )}
-          {tab === "terminal" && <RemoteTerminalPage node={selectedNode} />}
-          {tab === "omniscope" && (
-      <div className="home">
+        <div
+          style={{
+            width: "38%",
+            minWidth: 320,
+            maxWidth: 540,
+            overflowY: "auto",
+            borderRight: "1px solid #262c3a",
+            padding: "8px 14px",
+            flexShrink: 0,
+          }}
+        >
+      <div className="home" style={{ maxWidth: "100%", padding: 0 }}>
         <header className="page-head">
-          <h1>调试入口</h1>
+          <h1>OmniScope</h1>
           <p className="sub">每个功能在独立页面和线程中运行，可以同时打开多个实例。</p>
         </header>
         {err && <p className="err-text">{err}</p>}
@@ -241,7 +253,29 @@ export function HomePage() {
           </section>
         )}
       </div>
-          )}
+        </div>
+        <div style={{ flex: 1, minWidth: 360, display: "flex", flexDirection: "column", overflow: "hidden" }}>
+          <div style={{ height: `${splitPct}%`, minHeight: 160, display: "flex", flexDirection: "column", overflow: "hidden" }}>
+            <div style={{ padding: "6px 12px", borderBottom: "1px solid #262c3a", fontSize: 12, color: "#8c96ab", fontWeight: 600, background: "#141821", flexShrink: 0 }}>
+              参数管理 · {selectedNode.name}
+            </div>
+            <ParamManagerPage node={selectedNode} onGuideConnect={() => setAddOpen(true)} />
+          </div>
+          <div
+            onMouseDown={startSplitDrag}
+            title="拖动调整上下分栏高度"
+            style={{
+              height: 6,
+              cursor: "row-resize",
+              background: "#1e2432",
+              borderTop: "1px solid #2c3545",
+              borderBottom: "1px solid #2c3545",
+              flexShrink: 0,
+            }}
+          />
+          <div style={{ flex: 1, minHeight: 160, display: "flex", flexDirection: "column", overflow: "hidden" }}>
+            <RemoteTerminalPage node={selectedNode} />
+          </div>
         </div>
       </div>
       <AddMachineModal open={addOpen} onClose={() => setAddOpen(false)} onAdd={addSaved} />
