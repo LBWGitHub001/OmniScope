@@ -61,6 +61,9 @@ bool Config::ParseJson(const QByteArray & bytes)
   }
   const QJsonObject o = doc.object();
   if (o.contains("machine")) machine_ = o.value("machine").toString(machine_);
+  if (o.contains("param_binding")) {
+    param_binding_ = o.value("param_binding").toString(param_binding_);
+  }
   if (o.contains("hello_port")) {
     hello_port_ = static_cast<quint16>(o.value("hello_port").toInt(hello_port_));
   }
@@ -94,6 +97,7 @@ QByteArray Config::ToJson() const
 {
   QJsonObject o;
   o.insert("machine", machine_);
+  if (!param_binding_.isEmpty()) o.insert("param_binding", param_binding_);
   o.insert("hello_port", static_cast<int>(hello_port_));
   o.insert("api_port", static_cast<int>(api_port_));
   o.insert("hello_hz", hello_hz_);

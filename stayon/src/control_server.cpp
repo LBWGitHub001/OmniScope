@@ -2,10 +2,12 @@
 
 #include "stayon/core.hpp"
 
+#include <QDir>
 #include <QFile>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QProcess>
 #include <QSslSocket>
 
 namespace stayon
@@ -40,6 +42,52 @@ QByteArray JsonMsg(const QString & error)
   o.insert("ok", false);
   o.insert("error", error);
   return QJsonDocument(o).toJson(QJsonDocument::Compact);
+}
+
+QString ExpandHome(const QString & p)
+{
+  if (p.startsWith(QLatin1String("~/"))) return QDir::homePath() + p.mid(1);
+  if (p == QLatin1String("~")) return QDir::homePath();
+  return p;
+}
+
+bool LoadParamBinding(const QString & binding_path, QString * target,
+                      QString * templ, QString * checker, QString * backup_dir,
+                      QString * error)
+{
+  QFile f(ExpandHome(binding_path));
+  if (!f.open(QIODevice::ReadOnly)) {
+    *error = QStringLiteral("无法读取 param_binding: %1").arg(f.fileName());
+    return false;
+  }
+  const QJsonObject o = QJsonDocument::fromJson(f.readAll()).object();
+  *target = ExpandHome(o.value("robot_config_path").toString());
+  *templ = ExpandHome(o.value("template_path").toString());
+  *checker = ExpandHome(o.value("param_check_bin").toString());
+  *backup_dir = ExpandHome(o.value("backup_dir").toString());
+  if (checker->isEmpty() || !QFile::exists(*checker)) {
+    *error = QStringLiteral("param_check_bin 未配置或不存在");
+    return false;
+  }
+  return true;
+}
+
+QByteArray RunParamChecker(const QString & checker, const QStringList & args,
+                           int * status)
+{
+  QProcess proc;
+  proc.start(checker, args);
+  if (!proc.waitForFinished(10000)) {
+    proc.kill();
+    *status = 500;
+    return JsonMsg(QStringLiteral("param_check 执行超时"));
+  }
+  const QByteArray out = proc.readAllStandardOutput().trimmed();
+  const QByteArray err = proc.readAllStandardError().trimmed();
+  *status = (proc.exitCode() == 0) ? 200 : 400;
+  if (!out.isEmpty()) return out;
+  return JsonMsg(err.isEmpty() ? QStringLiteral("param_check 失败")
+                               : QString::fromUtf8(err));
 }
 
 bool ParseHttp(const QByteArray & raw, QByteArray * method, QString * path,
@@ -263,6 +311,63 @@ QByteArray ControlServer::Route(const QByteArray & method, const QString & path,
     o.insert("ok", true);
     o.insert("recipes", jobs);
     return QJsonDocument(o).toJson(QJsonDocument::Compact);
+  }
+  if (path.startsWith(QLatin1String("/v1/params/"))) {
+    QString target, templ, checker, backup_dir, err;
+    if (!LoadParamBinding(core_->config()->param_binding(), &target, &templ,
+                          &checker, &backup_dir, &err)) {
+      *status = 409;
+      return JsonMsg(err);
+    }
+    QStringList common;
+    if (!target.isEmpty()) common << "--target" << target;
+    if (!templ.isEmpty()) common << "--template" << templ;
+    if (!backup_dir.isEmpty()) common << "--backup-dir" << backup_dir;
+
+    if (method == "GET" && (path == QLatin1String("/v1/params/status") ||
+                            path == QLatin1String("/v1/params/diff"))) {
+      return RunParamChecker(checker, QStringList{"--diff", "--json"} + common,
+                             status);
+    }
+    if (method == "GET" && path == QLatin1String("/v1/params/get")) {
+      return RunParamChecker(checker, QStringList{"--get"} + common, status);
+    }
+    if (method == "GET" && path == QLatin1String("/v1/params/backups")) {
+      return RunParamChecker(checker, QStringList{"--backups", "--json"} + common,
+                             status);
+    }
+    if (method == "POST" && path == QLatin1String("/v1/params/init")) {
+      const QJsonObject o = QJsonDocument::fromJson(body).object();
+      QStringList args{"--init", "--json"};
+      if (o.value("force").toBool(false)) args << "--force";
+      return RunParamChecker(checker, args + common, status);
+    }
+    if (method == "POST" && path == QLatin1String("/v1/params/sync")) {
+      return RunParamChecker(checker, QStringList{"--sync", "--json"} + common,
+                             status);
+    }
+    if (method == "POST" && path == QLatin1String("/v1/params/set")) {
+      const QJsonObject o = QJsonDocument::fromJson(body).object();
+      const QString key = o.value("key").toString();
+      const QString val = o.value("value").toString();
+      if (key.isEmpty()) {
+        *status = 400;
+        return JsonMsg(QStringLiteral("缺少 key"));
+      }
+      return RunParamChecker(
+          checker,
+          QStringList{"--set", key + "=" + val, "--json"} + common, status);
+    }
+    if (method == "POST" && path == QLatin1String("/v1/params/restore")) {
+      const QJsonObject o = QJsonDocument::fromJson(body).object();
+      const QString name = o.value("name").toString();
+      if (name.isEmpty()) {
+        *status = 400;
+        return JsonMsg(QStringLiteral("缺少 name"));
+      }
+      return RunParamChecker(
+          checker, QStringList{"--restore", name, "--json"} + common, status);
+    }
   }
 
   const QString prefix = QStringLiteral("/v1/recipes/");

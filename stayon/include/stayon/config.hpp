@@ -40,6 +40,8 @@ public:
   QString machine() const { return machine_; }
   void set_machine(const QString & name);
 
+  QString param_binding() const { return param_binding_; }
+
   quint16 hello_port() const { return hello_port_; }
   quint16 api_port() const { return api_port_; }
   double hello_hz() const { return hello_hz_; }
@@ -64,6 +66,7 @@ private:
   QString error_;
   QString config_path_;
   QString machine_{"nuc"};
+  QString param_binding_{"~/.config/omniscope/binding.json"};
   quint16 hello_port_{16999};
   quint16 api_port_{16080};
   double hello_hz_{0.5};
