@@ -32,6 +32,7 @@ public:
   void init(const RemoteLogger::Config & cfg);
   void shutdown();
   void plot(const nlohmann::json & data);
+  void cache(const nlohmann::json & data);
   void log(const std::string & level, const std::string & msg);
   void plot_image(const cv::Mat & img, const nlohmann::json & meta);
   bool poll_calib_cmd(std::string & cmd);
@@ -46,6 +47,7 @@ private:
     uint64_t ts;
     std::string json_str;
     uint8_t prio{1};  // 0=image 1=normal 2=warn 3=error
+    bool remote{true};
   };
 
   struct DiskJob
@@ -63,6 +65,7 @@ private:
   void img_loop();
   void ctrl_loop();
   void disk_loop();
+  void enqueue_var(const nlohmann::json & data, bool remote, bool mark_cache);
   void enqueue_disk(DiskJob job);
   static uint8_t level_prio(const std::string & level);
   void note_stream(const std::string & name);

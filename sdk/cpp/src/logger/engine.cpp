@@ -108,8 +108,19 @@ void Engine::shutdown()
 
 void Engine::plot(const nlohmann::json & data)
 {
+  enqueue_var(data, true, false);
+}
+
+void Engine::cache(const nlohmann::json & data)
+{
+  enqueue_var(data, false, true);
+}
+
+void Engine::enqueue_var(const nlohmann::json & data, bool remote, bool mark_cache)
+{
   if (!running_.load()) return;
   if (!data.is_object()) return;
+  if (!remote && !cfg_.enable_local) return;
   uint64_t pub = 0;
   uint8_t prio = 1;
   std::string dumped;
@@ -121,12 +132,13 @@ void Engine::plot(const nlohmann::json & data)
       j["t_mark"] = j["ts"];
     }
     j["ts"] = pub;
+    if (mark_cache) j["_cache"] = true;
     if (!j.contains("_from")) j["_from"] = cfg_.sender_name;
     if (j.contains("level") && j["level"].is_string())
       prio = level_prio(j["level"].get<std::string>());
     dumped = j.dump();
   } catch (const std::exception & e) {
-    std::fprintf(stderr, "[RemoteLogger] plot error: %s\n", e.what());
+    std::fprintf(stderr, "[RemoteLogger] %s error: %s\n", mark_cache ? "cache" : "plot", e.what());
     return;
   } catch (...) {
     return;
@@ -144,7 +156,7 @@ void Engine::plot(const nlohmann::json & data)
       if (victim == var_buf_.begin()) var_buf_.pop_front();
       else var_buf_.erase(victim);
     }
-    var_buf_.push_back({pub, std::move(dumped), prio});
+    var_buf_.push_back({pub, std::move(dumped), prio, remote});
   }
   var_cv_.notify_one();
 }
@@ -261,26 +273,35 @@ void Engine::var_loop()
   std::deque<VarEntry> pending;
   auto flush = [&]() {
     if (pending.empty()) return;
-    std::vector<std::pair<uint64_t, std::string>> rec;
-    rec.reserve(pending.size());
+    const bool send_remote = cfg_.enable_remote && remote_ok_ && control_.has_head();
+    std::vector<std::pair<uint64_t, std::string>> disk_rec;
+    std::vector<std::string> remote_rec;
+    if (cfg_.enable_local) disk_rec.reserve(pending.size());
+    if (send_remote) remote_rec.reserve(pending.size());
     uint8_t prio = 1;
     for (auto & e : pending) {
       if (e.prio > prio) prio = e.prio;
-      rec.emplace_back(e.ts, std::move(e.json_str));
+      const bool emit_remote = send_remote && e.remote;
+      if (emit_remote) {
+        if (cfg_.enable_local) {
+          disk_rec.emplace_back(e.ts, e.json_str);
+        }
+        remote_rec.push_back(std::move(e.json_str));
+      } else if (cfg_.enable_local) {
+        disk_rec.emplace_back(e.ts, std::move(e.json_str));
+      }
     }
     pending.clear();
-    const bool send_remote = cfg_.enable_remote && remote_ok_ && control_.has_head();
     // 落盘优先：弱网 UDP 失败不得拖住本地 .rlog。
-    if (cfg_.enable_local) {
+    if (cfg_.enable_local && !disk_rec.empty()) {
       DiskJob job;
       job.prio = prio;
       job.urgent = (prio >= 3);
-      if (send_remote) job.jsons = rec;
-      else job.jsons = std::move(rec);
+      job.jsons = std::move(disk_rec);
       enqueue_disk(std::move(job));
     }
     if (send_remote) {
-      for (const auto & e : rec) data_.send_raw_json(e.second);
+      for (const auto & s : remote_rec) data_.send_raw_json(s);
     }
   };
 

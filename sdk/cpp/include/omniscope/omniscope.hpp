@@ -70,6 +70,19 @@ inline void plot(const nlohmann::json & data, uint64_t t_mark_ns)
   RemoteLogger::instance().plot(j);
 }
 
+/// 仅落盘缓存到 .rlog，不通过 UDP 实时推送，也不在 Replay 中绘制曲线（用于离线推算/回放）。
+inline void cache(const nlohmann::json & data)
+{
+  RemoteLogger::instance().cache(data);
+}
+
+inline void cache(const nlohmann::json & data, uint64_t t_mark_ns)
+{
+  nlohmann::json j = data;
+  j["t_mark"] = t_mark_ns;
+  RemoteLogger::instance().cache(j);
+}
+
 // ============================================================================
 // Structured Remote Logging (分级远程日志)
 // ============================================================================

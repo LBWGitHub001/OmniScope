@@ -69,6 +69,8 @@ void RemoteLogger::init(const std::string & config_path)
 
 void RemoteLogger::plot(const nlohmann::json & data) { impl_->plot(data); }
 
+void RemoteLogger::cache(const nlohmann::json & data) { impl_->cache(data); }
+
 void RemoteLogger::log(const std::string & level, const std::string & msg)
 {
   impl_->log(level, msg);

@@ -6,7 +6,7 @@ from pathlib import Path
 
 from .rlog import iter_records
 
-SKIP_KEYS = frozenset({"_from", "ts", "t_mark", "hb", "marker", "markers", "tf", "tfs"})
+SKIP_KEYS = frozenset({"_from", "_cache", "ts", "t_mark", "hb", "marker", "markers", "tf", "tfs"})
 
 
 def _is_number(v):
@@ -49,6 +49,8 @@ def ingest_record(rec, t0, t0_mark, frames, logs, markers, series, sender):
         mark_ns = ts
     t_mark_sec = (mark_ns - t0_mark) / 1e9
     if "hb" in obj:
+        return 0
+    if obj.get("_cache"):
         return 0
     if isinstance(obj.get("level"), str) and isinstance(obj.get("msg"), str):
         logs.append({
@@ -136,7 +138,7 @@ def load_session(path, max_bytes=None):
             t0 = ts
         if rec.get("kind") != "img" and t0_mark is None:
             obj = rec.get("obj") or {}
-            if "hb" not in obj:
+            if "hb" not in obj and not obj.get("_cache"):
                 mark_raw = obj.get("t_mark", ts)
                 try:
                     t0_mark = int(mark_raw)

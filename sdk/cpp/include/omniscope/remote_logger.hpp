@@ -19,6 +19,7 @@ namespace omniscope
 /// 车载高频遥测与调试日志核心。
 ///
 ///   plot / log     → 本地异步 .rlog + 非阻塞 UDP 单播（队首中继，disk-first）
+///   cache          → 仅本地异步 .rlog（不发 UDP、不画曲线）
 ///   plot_image     → 按 meta.name 限频选帧 → 本地 .rlog 保持配置参数；UDP 按自适应档位双路编码发送
 ///   enable_remote  → 自动局域网 Beacon 广播 + Host 队列连接管理
 class RemoteLogger
@@ -48,6 +49,7 @@ public:
   void init(const Config & cfg);
   void init(const std::string & config_path);
   void plot(const nlohmann::json & data);
+  void cache(const nlohmann::json & data);
   void log(const std::string & level, const std::string & msg);
 
   template <typename... Args>
