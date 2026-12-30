@@ -179,8 +179,10 @@ class NodeRegistry:
         return [local_node] + list(merged.values())
 
     def resolve(self, node_id: str) -> dict | None:
+        from urllib.parse import unquote
+        decoded = unquote(node_id)
         for n in self.list_nodes():
-            if n["id"] == node_id or n.get("saved_id") == node_id:
+            if n["id"] in (node_id, decoded) or n.get("saved_id") in (node_id, decoded):
                 return n
         return None
 

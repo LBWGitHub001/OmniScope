@@ -35,8 +35,24 @@ export function RemoteTerminalPage({ node }: { node: NodeInfo }) {
   }, [node.id, activeId]);
 
   useEffect(() => {
+    setActiveId("");
+    setSessions([]);
+    setStatus("未连接");
+  }, [node.id]);
+
+  useEffect(() => {
     loadSessions();
   }, [loadSessions]);
+
+  const readError = async (resp: Response) => {
+    try {
+      const data = await resp.json();
+      if (data?.error) return `: ${data.error}`;
+    } catch {
+      // ignore
+    }
+    return "";
+  };
 
   const createSession = async () => {
     const resp = await fetch(`/api/nodes/${encodeURIComponent(node.id)}/pty`, {
@@ -49,7 +65,7 @@ export function RemoteTerminalPage({ node }: { node: NodeInfo }) {
       setActiveId(data.id);
       await loadSessions();
     } else {
-      setStatus(`创建失败 (${resp.status})`);
+      setStatus(`创建失败 (${resp.status})${await readError(resp)}`);
     }
   };
 

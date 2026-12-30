@@ -9,7 +9,7 @@ import os
 import select
 import socket
 import time
-from urllib.parse import quote
+from urllib.parse import quote, unquote
 
 from .nodes import DEFAULT_API_PORT, DEFAULT_WS_PORT, NodeRegistry
 
@@ -107,7 +107,7 @@ def attach_nodes_proxy(shell, registry: NodeRegistry) -> None:
         _send_json(handler, 200, {"ok": True, "node": entry})
 
     def _del_saved(handler):
-        sid = handler.route_path[len("/api/nodes/saved/"):].strip("/")
+        sid = unquote(handler.route_path[len("/api/nodes/saved/"):].strip("/"))
         if not registry.delete_saved(sid):
             _send_json(handler, 404, {"ok": False, "error": "saved node not found"})
             return
@@ -116,7 +116,7 @@ def attach_nodes_proxy(shell, registry: NodeRegistry) -> None:
     def _proxy_rest(handler):
         rest = handler.route_path[len("/api/nodes/"):]
         parts = rest.split("/", 1)
-        node_id = parts[0]
+        node_id = unquote(parts[0])
         subpath = "/" + parts[1] if len(parts) > 1 else "/info"
         if node_id == "saved":
             _send_json(handler, 404, {"ok": False, "error": "not found"})
@@ -166,7 +166,7 @@ def attach_nodes_proxy(shell, registry: NodeRegistry) -> None:
         if len(parts) < 4 or parts[1] != "pty" or parts[3] != "ws":
             handler.send_error(404)
             return
-        node_id, sid = parts[0], parts[2]
+        node_id, sid = unquote(parts[0]), unquote(parts[2])
         node = registry.resolve(node_id)
         if not node:
             handler.send_error(404)
