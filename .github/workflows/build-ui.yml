@@ -5,6 +5,7 @@ on:
     branches: [main]
     paths:
       - "host/ui/**"
+      - ".github/workflows/build-ui.yml"
   workflow_dispatch:
 
 permissions:
