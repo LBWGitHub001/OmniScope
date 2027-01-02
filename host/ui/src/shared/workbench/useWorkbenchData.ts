@@ -548,6 +548,7 @@ export function useWorkbenchData({
     manual,
     axisMode, setAxisMode,
     fields, setFields,
+    seriesRef,
     formulas, setFormulas,
     formulaDraft, setFormulaDraft,
     formulaSource, setFormulaSource,

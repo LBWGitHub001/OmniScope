@@ -25,7 +25,7 @@ export type DataBus = {
   resetView: () => void;
 };
 
-export type PanelKind = "plot" | "log" | "image" | "3d" | "xy";
+export type PanelKind = "plot" | "log" | "image" | "3d" | "xy" | "hottune";
 export type PanelState = {
   id: string;
   kind: PanelKind;

@@ -21,6 +21,7 @@ const TITLE: Record<PanelKind, string> = {
   image: "图像设置",
   log: "日志设置",
   xy: "XY 设置",
+  hottune: "热调参",
 };
 
 type MarkerGroup = { ns: string; objects: MarkerObjectMeta[] };
@@ -382,6 +383,13 @@ export function WorkbenchSidebar({
             <div className="side-sec">
               <div className="side-h">日志操作</div>
               <p className="muted">级别、搜索、时间、缓冲区和导出控制位于日志工具栏。</p>
+            </div>
+          )}
+
+          {activeKind === "hottune" && (
+            <div className="side-sec">
+              <div className="side-h">热调参</div>
+              <p className="muted">参数修改后实时下发至车端内存生效并防抖落盘；未连接 stayon 时可直接在面板内手动下发。</p>
             </div>
           )}
         </div>

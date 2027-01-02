@@ -1,4 +1,5 @@
 import { useCallback, useState } from "react";
+import { HotTunePane } from "./HotTunePane";
 import { ImagePane } from "./ImagePane";
 import { LogPane } from "./LogPane";
 import { Scene3DView } from "./Scene3DView";
@@ -32,12 +33,14 @@ export function DebugWorkbench({
   replay = false,
   cursorT = null,
   onSeek,
+  hotTune,
 }: {
   busOut: (bus: DataBus) => void;
   imageSubscribe?: (names: string[]) => void;
   replay?: boolean;
   cursorT?: number | null;
   onSeek?: (time: number) => void;
+  hotTune?: { instBase: string; selected: string };
 }) {
   const [panels, setPanels] = useState<PanelState[]>(defaultPanels);
   const [layoutMode, setLayoutMode] = useState<LayoutMode>("grid");
@@ -130,6 +133,7 @@ export function DebugWorkbench({
                     <option value="xy">XY 曲线</option>
                     <option value="image">图像</option>
                     <option value="log">日志</option>
+                    {hotTune && <option value="hottune">热调参</option>}
                   </select>
                   {kind === "plot" && (
                     <select
@@ -263,6 +267,14 @@ export function DebugWorkbench({
                       curve={xySel ? data.xyRef.current[xySel] : undefined}
                       db={data.xyDb}
                       showPeak={data.xyShowPeak}
+                    />
+                  )}
+                  {kind === "hottune" && hotTune && (
+                    <HotTunePane
+                      instBase={hotTune.instBase}
+                      selected={hotTune.selected}
+                      liveFields={Object.keys(data.fields)}
+                      seriesRef={data.seriesRef}
                     />
                   )}
                 </div>
